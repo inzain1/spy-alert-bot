@@ -1,6 +1,9 @@
 """
 Entry point: fetch data -> compute indicators/zones -> detect signals ->
 dedupe against recent alert history -> send to Discord -> log locally.
+Also checks any previously-opened positions (see tracker.py) against
+fresh data every cycle and posts a follow-up result the moment one
+resolves -- that's the live, forward-tested counterpart to backtest.py.
 
 Designed to run as a short-lived process on a schedule (see
 .github/workflows/spy_bot.yml for a free GitHub Actions cron setup), not
@@ -15,10 +18,11 @@ import sys
 from datetime import datetime, timedelta
 
 import config
-from alerts import send_alert
+from alerts import send_alert, send_result
 from data import fetch_bars, is_market_hours
 from indicators import add_core_indicators, build_zones
 from signals import detect_signals
+from tracker import check_open_positions, log_result, record_open_position
 
 
 def load_state() -> dict:
@@ -61,34 +65,48 @@ def run_once(force_off_hours: bool = False) -> int:
         return 0
 
     df = add_core_indicators(df)
+
+    # Resolve any previously-opened positions against fresh data first --
+    # this happens every cycle regardless of whether a new signal fires.
+    resolved = check_open_positions(df)
+    for outcome in resolved:
+        ok = send_result(outcome)
+        log_result(outcome)
+        print(f"[main] Resolved: {outcome['kind']}/{outcome['direction']} -> {outcome['result']} (discord_ok={ok})")
+
     zones = build_zones(df)
     signals = detect_signals(df, zones)
 
-    if not signals:
-        print(f"[main] No signals this cycle ({len(df)} bars, {len(zones)} zones).")
-        return 0
-
-    state = load_state()
-    last_alerts = state["last_alerts"]
-    cooldown = timedelta(minutes=config.COOLDOWN_MINUTES)
     sent = 0
+    if signals:
+        state = load_state()
+        last_alerts = state["last_alerts"]
+        cooldown = timedelta(minutes=config.COOLDOWN_MINUTES)
+        atr_now = df["ATR"].iloc[-1]
 
-    for signal in signals:
-        key = signal.dedup_key()
-        last_fired = last_alerts.get(key)
-        if last_fired:
-            elapsed = datetime.now().timestamp() - last_fired
-            if elapsed < cooldown.total_seconds():
-                continue
+        for signal in signals:
+            key = signal.dedup_key()
+            last_fired = last_alerts.get(key)
+            if last_fired:
+                elapsed = datetime.now().timestamp() - last_fired
+                if elapsed < cooldown.total_seconds():
+                    continue
 
-        ok = send_alert(signal)
-        log_alert(signal)
-        last_alerts[key] = datetime.now().timestamp()
-        sent += 1
-        print(f"[main] Sent: {signal.kind}/{signal.direction} @ {signal.price:.2f} (discord_ok={ok})")
+            ok = send_alert(signal)
+            log_alert(signal)
+            record_open_position(signal, atr_now)
+            last_alerts[key] = datetime.now().timestamp()
+            sent += 1
+            print(f"[main] Sent: {signal.kind}/{signal.direction} @ {signal.price:.2f} (discord_ok={ok})")
 
-    save_state(state)
-    print(f"[main] Done: {sent} alert(s) sent, {len(signals) - sent} suppressed by cooldown.")
+        save_state(state)
+        print(f"[main] Done: {sent} alert(s) sent, {len(signals) - sent} suppressed by cooldown.")
+    else:
+        print(f"[main] No new signals this cycle ({len(df)} bars, {len(zones)} zones).")
+
+    if resolved:
+        print(f"[main] {len(resolved)} open position(s) resolved this cycle.")
+
     return sent
 
 
