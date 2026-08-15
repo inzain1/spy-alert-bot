@@ -1,0 +1,31 @@
+name: SPY backtest
+
+on:
+  workflow_dispatch:
+    inputs:
+      period:
+        description: "History window (yfinance period string, e.g. 60d, 30d)"
+        type: string
+        default: "60d"
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run backtest
+        run: python backtest.py --period "${{ inputs.period }}"
+
+      - name: Upload results CSV
+        uses: actions/upload-artifact@v4
+        with:
+          name: backtest-results
+          path: backtest_results.csv
