@@ -14,6 +14,7 @@ from signals import Signal
 
 _COLOR_BULLISH = 0x2ECC71  # green
 _COLOR_BEARISH = 0xE74C3C  # red
+_COLOR_UNDECIDED = 0x95A5A6  # gray
 
 _KIND_LABEL = {
     "bounce": "Reaction at zone",
@@ -99,6 +100,53 @@ def option_leg_note(signal: Signal) -> str:
     if signal.direction == "bullish":
         return "Bias: calls / long delta. Confirm against the option chain (spread, IV, OI) before entering."
     return "Bias: puts / short delta. Confirm against the option chain (spread, IV, OI) before entering."
+
+
+def format_result_embed(outcome: dict) -> dict:
+    """Follow-up embed for when a tracked position resolves (see
+    tracker.py). Distinct from format_embed() -- this reports what
+    actually happened, not what the rules predicted."""
+    result = outcome["result"]
+    direction_word = "Bullish" if outcome["direction"] == "bullish" else "Bearish"
+    kind_label = _KIND_LABEL.get(outcome["kind"], outcome["kind"])
+    title = f"Result: {result} -- {direction_word} {kind_label} ({config.SYMBOL})"
+
+    color = {"WIN": _COLOR_BULLISH, "LOSS": _COLOR_BEARISH}.get(result, _COLOR_UNDECIDED)
+
+    fields = [
+        {"name": "Entry", "value": f"{outcome['entry_price']:.2f} @ {str(outcome['entry_time'])[:19]}", "inline": True},
+        {"name": "Exit", "value": f"{outcome['exit_price']:.2f} @ {str(outcome['resolved_at'])[:19]}", "inline": True},
+        {"name": "Target / Stop", "value": f"{outcome['target']:.2f} / {outcome['stop']:.2f}", "inline": True},
+    ]
+    if outcome.get("zone_label"):
+        fields.append({"name": "Zone", "value": outcome["zone_label"], "inline": True})
+
+    note = {
+        "WIN": "Price reached the target distance before the stop.",
+        "LOSS": "Price reached the stop distance before the target.",
+        "UNDECIDED": "Neither target nor stop was reached within the same trading day -- no clear outcome.",
+    }.get(result, "")
+    fields.append({"name": "Note", "value": note, "inline": False})
+
+    return {
+        "title": title,
+        "color": color,
+        "fields": fields,
+        "footer": {"text": "Live, forward-tracked outcome -- graded in real time, not backtested. Not financial advice."},
+    }
+
+
+def send_result(outcome: dict) -> bool:
+    if not config.DISCORD_WEBHOOK_URL:
+        print("[alerts] DISCORD_WEBHOOK_URL not set -- skipping result send. Outcome was:", outcome)
+        return False
+
+    embed = format_result_embed(outcome)
+    resp = requests.post(config.DISCORD_WEBHOOK_URL, json={"embeds": [embed]}, timeout=10)
+    if resp.status_code >= 300:
+        print(f"[alerts] Discord webhook returned {resp.status_code}: {resp.text[:200]}")
+        return False
+    return True
 
 
 def send_alert(signal: Signal) -> bool:
