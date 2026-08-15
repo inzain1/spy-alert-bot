@@ -1,0 +1,81 @@
+"""
+Offline validation for alerts.py's backtest-context lookup and embed
+formatting. No network call and no real Discord webhook needed -- this
+only tests format_embed()/backtest_context_line(), never send_alert().
+"""
+import json
+import os
+
+from indicators import Zone
+from signals import Signal
+
+STATS_PATH = "backtest_stats.json"  # matches alerts._BACKTEST_STATS_FILE
+
+
+def _make_signal(kind="bounce", direction="bullish") -> Signal:
+    return Signal(
+        kind=kind, direction=direction, price=640.12,
+        zone=Zone(level=639.80, kind="prior_day_low", touches=3),
+        reasons=["Price tested prior day low near 639.80 and closed back above it"],
+        timestamp="2026-08-14 11:10:00-04:00",
+    )
+
+
+def _write_stats(by_signal: dict) -> None:
+    stats = {
+        "generated_at": "2026-08-15T22:00:00+00:00",
+        "period": "60d",
+        "interval": "5m",
+        "target_stop_atr_mult": 1.0,
+        "min_sample_for_display": 10,
+        "overall": {"n": 100, "decided": 90, "win_rate": 47.0},
+        "by_signal": by_signal,
+    }
+    with open(STATS_PATH, "w") as f:
+        json.dump(stats, f)
+
+
+def main():
+    # Import here (after cwd is set up) so the module-level constant in
+    # alerts.py resolves relative to this test's working directory.
+    import alerts
+
+    # Case 1: no stats file at all yet (fresh repo, backtest never run).
+    if os.path.exists(STATS_PATH):
+        os.remove(STATS_PATH)
+    line = alerts.backtest_context_line(_make_signal())
+    assert "No backtest run yet" in line, line
+    print("Case 1 (no file):", line)
+
+    # Case 2: stats file exists but has no entry for this signal type.
+    _write_stats({"trend_bearish": {"n": 20, "decided": 18, "win_rate": 55.0, "avg_mfe_atr": 1.0, "avg_mae_atr": 0.8}})
+    line = alerts.backtest_context_line(_make_signal("bounce", "bullish"))
+    assert "No backtest history yet for this specific signal type" in line, line
+    print("Case 2 (no matching entry):", line)
+
+    # Case 3: entry exists but sample size is below the display threshold.
+    _write_stats({"bounce_bullish": {"n": 5, "decided": 4, "win_rate": 75.0, "avg_mfe_atr": 1.1, "avg_mae_atr": 0.5}})
+    line = alerts.backtest_context_line(_make_signal("bounce", "bullish"))
+    assert "too few to trust a win rate yet" in line, line
+    print("Case 3 (low sample):", line)
+
+    # Case 4: a real, sufficiently-sampled entry -- the normal path.
+    _write_stats({"bounce_bullish": {"n": 482, "decided": 429, "win_rate": 47.1, "avg_mfe_atr": 0.79, "avg_mae_atr": 0.92}})
+    line = alerts.backtest_context_line(_make_signal("bounce", "bullish"))
+    assert "47.1% win rate over 429 decided signals" in line, line
+    assert "50% is breakeven" in line, line
+    print("Case 4 (normal):", line)
+
+    # format_embed() should stay well-formed with the new field included.
+    embed = alerts.format_embed(_make_signal("bounce", "bullish"), alerts.option_leg_note(_make_signal("bounce", "bullish")))
+    field_names = [f["name"] for f in embed["fields"]]
+    assert "Backtested track record" in field_names, field_names
+    assert embed["fields"][field_names.index("Backtested track record")]["value"] == line
+    print("\nformat_embed field order:", field_names)
+
+    os.remove(STATS_PATH)
+    print("\nAll alerts assertions passed.")
+
+
+if __name__ == "__main__":
+    main()
