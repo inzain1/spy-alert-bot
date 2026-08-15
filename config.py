@@ -1,0 +1,56 @@
+"""
+Configuration for the SPY alert bot.
+
+All values can be overridden with environment variables of the same name
+(useful for GitHub Actions secrets / local .env files). Nothing here
+requires a paid data or brokerage subscription -- price data comes from
+Yahoo Finance via yfinance.
+"""
+import os
+
+# --- Alerting -----------------------------------------------------------
+DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "")
+
+# --- Market ---------------------------------------------------------------
+SYMBOL = os.environ.get("SYMBOL", "SPY")
+
+# Bar interval used for signal detection. yfinance supports 1m/2m/5m/15m/etc.
+# 5m is a good default: enough resolution for intraday zones, low noise,
+# and yfinance keeps ~60 days of 5m history (only ~7 days of 1m history).
+INTERVAL = os.environ.get("INTERVAL", "5m")
+
+# How many days of history to pull each run. Needs to cover the lookback
+# windows used for swing-based support/resistance (see indicators.py).
+LOOKBACK_PERIOD = os.environ.get("LOOKBACK_PERIOD", "5d")
+
+# --- Indicators -------------------------------------------------------
+EMA_FAST = int(os.environ.get("EMA_FAST", 9))
+EMA_SLOW = int(os.environ.get("EMA_SLOW", 20))
+RSI_LEN = int(os.environ.get("RSI_LEN", 14))
+ATR_LEN = int(os.environ.get("ATR_LEN", 14))
+
+# Number of bars on each side a bar must beat to count as a swing high/low
+# (a "fractal"). Higher = fewer, more significant levels.
+SWING_STRENGTH = int(os.environ.get("SWING_STRENGTH", 3))
+
+# Nearby swing levels within this many ATRs of each other get merged into
+# a single zone.
+ZONE_MERGE_ATR_MULT = float(os.environ.get("ZONE_MERGE_ATR_MULT", 0.35))
+
+# How close price needs to be to a zone (in ATRs) to count as "testing" it.
+ZONE_TOUCH_ATR_MULT = float(os.environ.get("ZONE_TOUCH_ATR_MULT", 0.25))
+
+# How far beyond a zone price must close (in ATRs) to count as a breakout.
+BREAKOUT_ATR_MULT = float(os.environ.get("BREAKOUT_ATR_MULT", 0.15))
+
+# Volume must be at least this multiple of the recent average to confirm
+# a bounce/rejection/breakout signal.
+VOLUME_CONFIRM_MULT = float(os.environ.get("VOLUME_CONFIRM_MULT", 1.3))
+
+# --- Signal hygiene -----------------------------------------------------
+# Don't re-fire the same zone+direction alert within this many minutes.
+COOLDOWN_MINUTES = int(os.environ.get("COOLDOWN_MINUTES", 20))
+
+# --- Logging --------------------------------------------------------------
+LOG_FILE = os.environ.get("LOG_FILE", "alerts_log.csv")
+STATE_FILE = os.environ.get("STATE_FILE", "state.json")
