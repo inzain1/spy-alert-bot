@@ -1,6 +1,8 @@
 name: SPY backtest
 
 on:
+  schedule:
+    - cron: "0 10 * * 6"  # every Saturday, 10:00 UTC -- market's closed, no rush
   workflow_dispatch:
     inputs:
       period:
@@ -22,7 +24,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Run backtest
-        run: python backtest.py --period "${{ inputs.period }}"
+        run: python backtest.py --period "${{ inputs.period || '60d' }}"
 
       - name: Upload results CSV
         uses: actions/upload-artifact@v4
