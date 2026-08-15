@@ -26,7 +26,9 @@ A good win rate here is necessary but not sufficient for a profitable
 options trade; entry cost and time decay still have to cooperate.
 """
 import argparse
+import json
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 import pandas as pd
 
@@ -34,6 +36,16 @@ import config
 from data import fetch_bars
 from indicators import add_core_indicators, build_zones
 from signals import detect_signals, Signal
+
+# Where the compact per-signal-type summary gets written. alerts.py reads
+# this (if present) to attach a "backtested track record" line to each
+# Discord alert -- see build_stats_summary() below for the shape.
+STATS_FILE = "backtest_stats.json"
+
+# Below this many *decided* historical outcomes, alerts.py won't display a
+# win rate for that signal type at all -- a win rate computed from a
+# handful of trades is more likely to mislead than help.
+MIN_SAMPLE_FOR_DISPLAY = 10
 
 # How far price must move (in ATRs measured at entry) to count as a
 # "win" or "loss" -- symmetric target/stop, same distance both ways.
@@ -183,6 +195,39 @@ def print_report(df: pd.DataFrame) -> None:
     )
 
 
+def build_stats_summary(df: pd.DataFrame, period: str, interval: str) -> dict:
+    """Compact, JSON-able summary of backtest results, keyed by
+    "<kind>_<direction>" for an easy lookup from alerts.py. Kept separate
+    from the full per-signal CSV (backtest_results.csv) so the file
+    committed back to the repo for the live bot to read stays small."""
+    by_signal = {}
+    for (kind, direction), g in df.groupby(["kind", "direction"]):
+        decided_g = g[g["result"] != "UNDECIDED"]
+        win_rate = round((decided_g["result"] == "WIN").mean() * 100, 1) if len(decided_g) else None
+        by_signal[f"{kind}_{direction}"] = {
+            "n": int(len(g)),
+            "decided": int(len(decided_g)),
+            "win_rate": win_rate,
+            "avg_mfe_atr": round(float(g["mfe_atr"].mean()), 2),
+            "avg_mae_atr": round(float(g["mae_atr"].mean()), 2),
+        }
+
+    decided_all = df[df["result"] != "UNDECIDED"] if not df.empty else df
+    overall_wr = round((decided_all["result"] == "WIN").mean() * 100, 1) if len(decided_all) else None
+
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "period": period,
+        "interval": interval,
+        "data_start": str(df["timestamp"].min()) if not df.empty else None,
+        "data_end": str(df["timestamp"].max()) if not df.empty else None,
+        "target_stop_atr_mult": TARGET_STOP_ATR_MULT,
+        "min_sample_for_display": MIN_SAMPLE_FOR_DISPLAY,
+        "overall": {"n": int(len(df)), "decided": int(len(decided_all)), "win_rate": overall_wr},
+        "by_signal": by_signal,
+    }
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Backtest the SPY alert bot's signal rules against history.")
     parser.add_argument("--period", default="60d", help="yfinance period string, e.g. 60d, 30d (5m bars cap out around 60d)")
@@ -190,9 +235,15 @@ if __name__ == "__main__":
     parser.add_argument("--csv", default="backtest_results.csv", help="where to save the per-signal results")
     args = parser.parse_args()
 
+    resolved_interval = args.interval or config.INTERVAL
     outs = run_backtest(period=args.period, interval=args.interval)
     results = summarize(outs)
     if not results.empty:
         results.to_csv(args.csv, index=False)
         print(f"Saved {len(results)} rows to {args.csv}")
     print_report(results)
+
+    stats = build_stats_summary(results, args.period, resolved_interval)
+    with open(STATS_FILE, "w") as f:
+        json.dump(stats, f, indent=2)
+    print(f"Saved summary stats to {STATS_FILE}")
