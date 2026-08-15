@@ -127,4 +127,30 @@ def detect_signals(df, zones: list[Zone]) -> list[Signal]:
     for s in signals:
         s.timestamp = last.name
 
-    return signals
+    return _collapse_same_bar_duplicates(signals)
+
+
+def _collapse_same_bar_duplicates(signals: list[Signal]) -> list[Signal]:
+    """Multiple zones can get crossed at once -- most commonly at a gap
+    open, where price leaps past several merged levels in a single bar --
+    which would otherwise fire one near-identical signal per zone (seen in
+    practice: 10+ near-simultaneous "breakout" alerts for what is really
+    one gap event). Keep only the most representative signal per
+    (kind, direction): the zone with the most confirming touches, tied
+    broken by proximity to price. Trend signals have no zone and can't
+    collide this way, so they pass through untouched."""
+    best: dict[tuple[str, str], Signal] = {}
+    for s in signals:
+        key = (s.kind, s.direction)
+        current = best.get(key)
+        if current is None:
+            best[key] = s
+            continue
+        cur_touches = current.zone.touches if current.zone else 0
+        new_touches = s.zone.touches if s.zone else 0
+        if new_touches > cur_touches:
+            best[key] = s
+        elif new_touches == cur_touches and s.zone and current.zone:
+            if abs(s.zone.level - s.price) < abs(current.zone.level - current.price):
+                best[key] = s
+    return list(best.values())
