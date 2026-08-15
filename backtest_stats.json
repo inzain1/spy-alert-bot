@@ -1,0 +1,58 @@
+{
+  "generated_at": "2026-08-15T23:21:16+00:00",
+  "period": "60d",
+  "interval": "5m",
+  "data_start": "2026-05-20 13:10:00-04:00",
+  "data_end": "2026-08-14 15:45:00-04:00",
+  "target_stop_atr_mult": 1.0,
+  "min_sample_for_display": 10,
+  "overall": {
+    "n": 1537,
+    "decided": 1395,
+    "win_rate": 48.2
+  },
+  "by_signal": {
+    "bounce_bearish": {
+      "n": 326,
+      "decided": 294,
+      "win_rate": 46.3,
+      "avg_mfe_atr": 0.89,
+      "avg_mae_atr": 0.86
+    },
+    "bounce_bullish": {
+      "n": 330,
+      "decided": 300,
+      "win_rate": 47.3,
+      "avg_mfe_atr": 0.8,
+      "avg_mae_atr": 0.94
+    },
+    "breakout_bearish": {
+      "n": 324,
+      "decided": 289,
+      "win_rate": 47.1,
+      "avg_mfe_atr": 0.9,
+      "avg_mae_atr": 0.86
+    },
+    "breakout_bullish": {
+      "n": 311,
+      "decided": 281,
+      "win_rate": 50.2,
+      "avg_mfe_atr": 0.84,
+      "avg_mae_atr": 0.88
+    },
+    "trend_bearish": {
+      "n": 129,
+      "decided": 120,
+      "win_rate": 50.0,
+      "avg_mfe_atr": 0.89,
+      "avg_mae_atr": 0.83
+    },
+    "trend_bullish": {
+      "n": 117,
+      "decided": 111,
+      "win_rate": 52.3,
+      "avg_mfe_atr": 0.88,
+      "avg_mae_atr": 0.82
+    }
+  }
+}
