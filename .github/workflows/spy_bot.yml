@@ -3,7 +3,12 @@ name: SPY alert bot
 on:
   schedule:
     - cron: "*/5 13-20 * * 1-5"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      force_off_hours:
+        description: "Run even outside market hours (for testing)"
+        type: boolean
+        default: false
 
 jobs:
   check:
@@ -21,7 +26,12 @@ jobs:
       - name: Run one check cycle
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-        run: python main.py
+        run: |
+          if [ "${{ inputs.force_off_hours }}" = "true" ]; then
+            python main.py --force-off-hours
+          else
+            python main.py
+          fi
 
       - name: Commit updated log (optional history)
         run: |
