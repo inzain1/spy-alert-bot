@@ -4,6 +4,9 @@ just a POST request. Create one in Discord under
 Server Settings -> Integrations -> Webhooks, and set the URL as
 DISCORD_WEBHOOK_URL (see config.py / README).
 """
+import json
+import os
+
 import requests
 
 import config
@@ -17,6 +20,48 @@ _KIND_LABEL = {
     "breakout": "Breakout",
     "trend": "Trend continuation",
 }
+
+# Written by backtest.py and committed back to the repo -- see that file
+# for the schema. Read fresh on every alert rather than cached, since a
+# new backtest run may have updated it since this process started.
+_BACKTEST_STATS_FILE = "backtest_stats.json"
+
+
+def _load_backtest_stats() -> dict | None:
+    if not os.path.exists(_BACKTEST_STATS_FILE):
+        return None
+    try:
+        with open(_BACKTEST_STATS_FILE) as f:
+            return json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
+def backtest_context_line(signal: Signal) -> str:
+    """Plain-English summary of how this exact signal type has performed
+    historically, pulled from the most recent backtest.py run. This is
+    what keeps the live alerts honest -- the Discord message carries its
+    own track record instead of you having to go check a spreadsheet."""
+    stats = _load_backtest_stats()
+    if not stats:
+        return "No backtest run yet. Run backtest.py (see README) to start tracking this signal's track record."
+
+    entry = stats.get("by_signal", {}).get(f"{signal.kind}_{signal.direction}")
+    if not entry:
+        return "No backtest history yet for this specific signal type."
+
+    min_n = stats.get("min_sample_for_display", 10)
+    if entry["decided"] < min_n:
+        return f"Only {entry['decided']} historical decided signals so far -- too few to trust a win rate yet."
+
+    generated = (stats.get("generated_at") or "unknown date")[:10]
+    period = stats.get("period", "?")
+    target_stop = stats.get("target_stop_atr_mult", "?")
+    return (
+        f"{entry['win_rate']}% win rate over {entry['decided']} decided signals "
+        f"(last {period}, backtested {generated}). Target/stop = {target_stop} ATR "
+        f"each way -- 50% is breakeven at that ratio."
+    )
 
 
 def format_embed(signal: Signal, option_note: str) -> dict:
@@ -35,6 +80,7 @@ def format_embed(signal: Signal, option_note: str) -> dict:
         })
 
     fields.append({"name": "Why it fired", "value": "\n".join(f"- {r}" for r in signal.reasons), "inline": False})
+    fields.append({"name": "Backtested track record", "value": backtest_context_line(signal), "inline": False})
     fields.append({"name": "Heuristic only, not advice", "value": option_note, "inline": False})
 
     return {
