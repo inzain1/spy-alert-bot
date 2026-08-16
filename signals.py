@@ -91,4 +91,159 @@ def _score_conviction(
             f"{clearance_atr:.1f}x ATR clearance from it)"
         )
     else:
-        spread_atr = abs(ema_fast -
+        if ema_fast is not None and vwap is not None and atr:
+            spread_atr = abs(ema_fast - vwap) / atr
+        else:
+            spread_atr = 0.0
+        structure_score = _clamp(spread_atr / 2.0 * 10, 0, 10)
+        reasons.append(
+            f"Structure {structure_score:.0f}/10 (EMA{config.EMA_FAST}/VWAP spread {spread_atr:.1f}x ATR)"
+        )
+
+    overall = int(round(_clamp((vol_score + momentum_score + structure_score) / 3, 0, 10)))
+    return overall, reasons
+
+
+def detect_signals(df, zones: list[Zone]) -> list[Signal]:
+    if len(df) < max(config.EMA_SLOW, config.RSI_LEN, config.ATR_LEN) + 2:
+        return []
+
+    last = df.iloc[-1]
+    prev = df.iloc[-2]
+    atr = last["ATR"]
+    if not atr or atr != atr:  # NaN check
+        return []
+
+    signals: list[Signal] = []
+    vol_ratio = last["Volume"] / (last["VolAvg"] or 1)
+    vol_ok = vol_ratio >= config.VOLUME_CONFIRM_MULT
+
+    # --- Zone-based: bounce / breakout ------------------------------------
+    touch_dist = atr * config.ZONE_TOUCH_ATR_MULT
+    breakout_dist = atr * config.BREAKOUT_ATR_MULT
+
+    for zone in zones:
+        was_near = abs(prev["Close"] - zone.level) <= touch_dist or (
+            prev["Low"] <= zone.level <= prev["High"]
+        )
+        dist_now = last["Close"] - zone.level
+
+        # Bullish bounce: was near/at the zone, closed back above it,
+        # RSI turning up, volume confirms.
+        if was_near and dist_now > 0 and last["Close"] > last["Open"] and vol_ok and last["RSI"] > prev["RSI"]:
+            conviction, conviction_reasons = _score_conviction("bullish", last, atr, zone, vol_ratio)
+            signals.append(Signal(
+                kind="bounce", direction="bullish", price=float(last["Close"]), zone=zone,
+                reasons=[
+                    f"Price tested {zone.label()} near {zone.level:.2f} and closed back above it",
+                    f"RSI rising ({prev['RSI']:.0f} -> {last['RSI']:.0f})",
+                    f"Volume {vol_ratio:.1f}x recent average",
+                ],
+                conviction=conviction, conviction_reasons=conviction_reasons,
+            ))
+
+        # Bearish rejection at the zone (mirror case).
+        if was_near and dist_now < 0 and last["Close"] < last["Open"] and vol_ok and last["RSI"] < prev["RSI"]:
+            conviction, conviction_reasons = _score_conviction("bearish", last, atr, zone, vol_ratio)
+            signals.append(Signal(
+                kind="bounce", direction="bearish", price=float(last["Close"]), zone=zone,
+                reasons=[
+                    f"Price tested {zone.label()} near {zone.level:.2f} and was rejected",
+                    f"RSI falling ({prev['RSI']:.0f} -> {last['RSI']:.0f})",
+                    f"Volume {vol_ratio:.1f}x recent average",
+                ],
+                conviction=conviction, conviction_reasons=conviction_reasons,
+            ))
+
+        # Bullish breakout: previously below/at the zone, now closes well
+        # above it with volume.
+        if prev["Close"] <= zone.level + touch_dist and dist_now > breakout_dist and vol_ok:
+            conviction, conviction_reasons = _score_conviction("bullish", last, atr, zone, vol_ratio)
+            signals.append(Signal(
+                kind="breakout", direction="bullish", price=float(last["Close"]), zone=zone,
+                reasons=[
+                    f"Closed above {zone.label()} ({zone.level:.2f}) by more than {breakout_dist:.2f} (ATR-scaled)",
+                    f"Volume {vol_ratio:.1f}x recent average",
+                ],
+                conviction=conviction, conviction_reasons=conviction_reasons,
+            ))
+
+        # Bearish breakdown (mirror case).
+        if prev["Close"] >= zone.level - touch_dist and dist_now < -breakout_dist and vol_ok:
+            conviction, conviction_reasons = _score_conviction("bearish", last, atr, zone, vol_ratio)
+            signals.append(Signal(
+                kind="breakout", direction="bearish", price=float(last["Close"]), zone=zone,
+                reasons=[
+                    f"Closed below {zone.label()} ({zone.level:.2f}) by more than {breakout_dist:.2f} (ATR-scaled)",
+                    f"Volume {vol_ratio:.1f}x recent average",
+                ],
+                conviction=conviction, conviction_reasons=conviction_reasons,
+            ))
+
+    # --- Trend continuation (no zone required) -----------------------------
+    ema_fast_col, ema_slow_col = f"EMA{config.EMA_FAST}", f"EMA{config.EMA_SLOW}"
+    ema_fast, ema_slow, vwap = last[ema_fast_col], last[ema_slow_col], last["VWAP"]
+
+    if last["Close"] > ema_fast > ema_slow > vwap and 50 < last["RSI"] < 75 and vol_ok:
+        conviction, conviction_reasons = _score_conviction(
+            "bullish", last, atr, None, vol_ratio, ema_fast=ema_fast, vwap=vwap,
+        )
+        signals.append(Signal(
+            kind="trend", direction="bullish", price=float(last["Close"]), zone=None,
+            reasons=[
+                f"Price above EMA{config.EMA_FAST} above EMA{config.EMA_SLOW} above VWAP (stacked uptrend)",
+                f"RSI in bullish zone ({last['RSI']:.0f})",
+                f"Volume {vol_ratio:.1f}x recent average",
+            ],
+            conviction=conviction, conviction_reasons=conviction_reasons,
+        ))
+
+    if last["Close"] < ema_fast < ema_slow < vwap and 25 < last["RSI"] < 50 and vol_ok:
+        conviction, conviction_reasons = _score_conviction(
+            "bearish", last, atr, None, vol_ratio, ema_fast=ema_fast, vwap=vwap,
+        )
+        signals.append(Signal(
+            kind="trend", direction="bearish", price=float(last["Close"]), zone=None,
+            reasons=[
+                f"Price below EMA{config.EMA_FAST} below EMA{config.EMA_SLOW} below VWAP (stacked downtrend)",
+                f"RSI in bearish zone ({last['RSI']:.0f})",
+                f"Volume {vol_ratio:.1f}x recent average",
+            ],
+            conviction=conviction, conviction_reasons=conviction_reasons,
+        ))
+
+    for s in signals:
+        s.timestamp = last.name
+
+    return _collapse_same_bar_duplicates(signals)
+
+
+def _collapse_same_bar_duplicates(signals: list[Signal]) -> list[Signal]:
+    """Multiple zones can get crossed at once -- most commonly at a gap
+    open, where price leaps past several merged levels in a single bar --
+    which would otherwise fire one near-identical signal per zone (seen in
+    practice: 10+ near-simultaneous "breakout" alerts for what is really
+    one gap event). Keep only the most representative signal per
+    (kind, direction): highest conviction first (it's the most informative
+    single alert to send), tied broken by the zone with the most confirming
+    touches, then by proximity to price. Trend signals have no zone and
+    can't collide this way, so they pass through untouched."""
+    best: dict[tuple[str, str], Signal] = {}
+    for s in signals:
+        key = (s.kind, s.direction)
+        current = best.get(key)
+        if current is None:
+            best[key] = s
+            continue
+        if s.conviction != current.conviction:
+            if s.conviction > current.conviction:
+                best[key] = s
+            continue
+        cur_touches = current.zone.touches if current.zone else 0
+        new_touches = s.zone.touches if s.zone else 0
+        if new_touches > cur_touches:
+            best[key] = s
+        elif new_touches == cur_touches and s.zone and current.zone:
+            if abs(s.zone.level - s.price) < abs(current.zone.level - current.price):
+                best[key] = s
+    return list(best.values())
