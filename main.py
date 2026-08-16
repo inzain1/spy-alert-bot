@@ -18,7 +18,7 @@ import sys
 from datetime import datetime, timedelta
 
 import config
-from alerts import send_alert, send_result
+from alerts import filter_verdict, send_alert, send_result
 from data import fetch_bars, is_market_hours
 from indicators import add_core_indicators, build_zones
 from signals import detect_signals
@@ -37,14 +37,14 @@ def save_state(state: dict) -> None:
         json.dump(state, f)
 
 
-def log_alert(signal) -> None:
+def log_alert(signal, verdict: str) -> None:
     is_new = not os.path.exists(config.LOG_FILE)
     with open(config.LOG_FILE, "a", newline="") as f:
         writer = csv.writer(f)
         if is_new:
             writer.writerow([
                 "timestamp", "kind", "direction", "price", "zone_label", "zone_level",
-                "reasons", "conviction", "conviction_reasons",
+                "reasons", "conviction", "conviction_reasons", "filter_verdict",
             ])
         writer.writerow([
             signal.timestamp,
@@ -56,6 +56,7 @@ def log_alert(signal) -> None:
             " | ".join(signal.reasons),
             signal.conviction,
             " | ".join(signal.conviction_reasons),
+            verdict,
         ])
 
 
@@ -97,12 +98,14 @@ def run_once(force_off_hours: bool = False) -> int:
                 if elapsed < cooldown.total_seconds():
                     continue
 
+            verdict, _ = filter_verdict(signal)
             ok = send_alert(signal)
-            log_alert(signal)
-            record_open_position(signal, atr_now)
+            log_alert(signal, verdict)
+            record_open_position(signal, atr_now, verdict)
             last_alerts[key] = datetime.now().timestamp()
             sent += 1
-            print(f"[main] Sent: {signal.kind}/{signal.direction} @ {signal.price:.2f} (discord_ok={ok})")
+            print(f"[main] Sent: {signal.kind}/{signal.direction} @ {signal.price:.2f} "
+                  f"(discord_ok={ok}, filter={verdict})")
 
         save_state(state)
         print(f"[main] Done: {sent} alert(s) sent, {len(signals) - sent} suppressed by cooldown.")
