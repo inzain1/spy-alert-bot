@@ -54,3 +54,14 @@ COOLDOWN_MINUTES = int(os.environ.get("COOLDOWN_MINUTES", 20))
 # --- Logging --------------------------------------------------------------
 LOG_FILE = os.environ.get("LOG_FILE", "alerts_log.csv")
 STATE_FILE = os.environ.get("STATE_FILE", "state.json")
+
+# --- Quality filter -------------------------------------------------------
+# Combines the backtested win rate for this exact signal type with the
+# alert's own conviction score into a single PASS/FAIL/UNDECIDED verdict
+# (see alerts.filter_verdict). These are reasonable starting points, not
+# validated thresholds -- 55% gives some margin above the 50% breakeven
+# line (to cover spread/theta costs a 1:1 ATR backtest doesn't model), and
+# 6/10 conviction requires more than a bare-minimum qualifying setup.
+# Tune both as you accumulate live results in live_results_log.csv.
+FILTER_MIN_WIN_RATE = float(os.environ.get("FILTER_MIN_WIN_RATE", 55.0))
+FILTER_MIN_CONVICTION = int(os.environ.get("FILTER_MIN_CONVICTION", 6))
