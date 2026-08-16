@@ -65,9 +65,21 @@ def backtest_context_line(signal: Signal) -> str:
     )
 
 
+def _conviction_label(score: int) -> str:
+    """Rough banding for signal.conviction (0-10, see signals._score_conviction).
+    High = clean, well-confirmed technical setup. Low = the rules barely
+    cleared their thresholds -- still a valid signal, just a weaker one."""
+    if score >= 8:
+        return "High"
+    if score >= 5:
+        return "Medium"
+    return "Low"
+
+
 def format_embed(signal: Signal, option_note: str) -> dict:
     direction_word = "Bullish" if signal.direction == "bullish" else "Bearish"
-    title = f"{direction_word} {_KIND_LABEL.get(signal.kind, signal.kind)} - {config.SYMBOL}"
+    conviction_word = _conviction_label(signal.conviction)
+    title = f"{direction_word} {_KIND_LABEL.get(signal.kind, signal.kind)} - {config.SYMBOL} ({conviction_word} conviction)"
 
     fields = [
         {"name": "Price", "value": f"{signal.price:.2f}", "inline": True},
@@ -81,6 +93,11 @@ def format_embed(signal: Signal, option_note: str) -> dict:
         })
 
     fields.append({"name": "Why it fired", "value": "\n".join(f"- {r}" for r in signal.reasons), "inline": False})
+    fields.append({
+        "name": f"Conviction: {signal.conviction}/10 ({conviction_word})",
+        "value": "\n".join(f"- {r}" for r in signal.conviction_reasons) or "n/a",
+        "inline": False,
+    })
     fields.append({"name": "Backtested track record", "value": backtest_context_line(signal), "inline": False})
     fields.append({"name": "Heuristic only, not advice", "value": option_note, "inline": False})
 
@@ -156,7 +173,3 @@ def send_alert(signal: Signal) -> bool:
 
     embed = format_embed(signal, option_leg_note(signal))
     resp = requests.post(config.DISCORD_WEBHOOK_URL, json={"embeds": [embed]}, timeout=10)
-    if resp.status_code >= 300:
-        print(f"[alerts] Discord webhook returned {resp.status_code}: {resp.text[:200]}")
-        return False
-    return True
