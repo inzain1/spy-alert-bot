@@ -104,6 +104,12 @@ def main():
         window = df.iloc[:cutoff]
         window_zones = build_zones(window)
         sigs = detect_signals(window, window_zones)
+        # Regression check for the gap-open dedup fix: a single
+        # detect_signals() call must never return more than one signal
+        # for the same (kind, direction) -- multiple zones crossed at
+        # once should already be collapsed to one representative signal.
+        seen = [(s.kind, s.direction) for s in sigs]
+        assert len(seen) == len(set(seen)), f"duplicate (kind, direction) in one call: {seen}"
         all_signals.extend(sigs)
 
     print(f"\nTotal signal-events across the walk-forward test: {len(all_signals)}")
