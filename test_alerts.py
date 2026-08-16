@@ -73,6 +73,22 @@ def main():
     assert embed["fields"][field_names.index("Backtested track record")]["value"] == line
     print("\nformat_embed field order:", field_names)
 
+    # Conviction field: present, titled with the score, body has the
+    # volume/momentum/structure breakdown lines (see signals._score_conviction).
+    conviction_field_names = [n for n in field_names if n.startswith("Conviction:")]
+    assert len(conviction_field_names) == 1, field_names
+    assert "Why it fired" in field_names and field_names.index(conviction_field_names[0]) > field_names.index("Why it fired")
+    assert field_names.index(conviction_field_names[0]) < field_names.index("Backtested track record")
+
+    # _conviction_label banding.
+    assert alerts._conviction_label(10) == "High"
+    assert alerts._conviction_label(8) == "High"
+    assert alerts._conviction_label(7) == "Medium"
+    assert alerts._conviction_label(5) == "Medium"
+    assert alerts._conviction_label(4) == "Low"
+    assert alerts._conviction_label(0) == "Low"
+    print("Conviction field:", conviction_field_names[0])
+
     os.remove(STATS_PATH)
     print("\nAll alerts assertions passed.")
 
