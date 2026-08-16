@@ -12,12 +12,13 @@ from signals import Signal
 STATS_PATH = "backtest_stats.json"  # matches alerts._BACKTEST_STATS_FILE
 
 
-def _make_signal(kind="bounce", direction="bullish") -> Signal:
+def _make_signal(kind="bounce", direction="bullish", conviction=0) -> Signal:
     return Signal(
         kind=kind, direction=direction, price=640.12,
         zone=Zone(level=639.80, kind="prior_day_low", touches=3),
         reasons=["Price tested prior day low near 639.80 and closed back above it"],
         timestamp="2026-08-14 11:10:00-04:00",
+        conviction=conviction, conviction_reasons=["fixture"],
     )
 
 
@@ -88,6 +89,48 @@ def main():
     assert alerts._conviction_label(4) == "Low"
     assert alerts._conviction_label(0) == "Low"
     print("Conviction field:", conviction_field_names[0])
+
+    # --- filter_verdict(): PASS / FAIL / UNDECIDED -------------------------
+    # UNDECIDED: no stats file at all.
+    os.remove(STATS_PATH)
+    verdict, detail = alerts.filter_verdict(_make_signal("bounce", "bullish", conviction=9))
+    assert verdict == "UNDECIDED", (verdict, detail)
+    print("\nfilter_verdict, no stats file:", verdict, "-", detail)
+
+    # UNDECIDED: entry exists but sample too small to trust.
+    _write_stats({"bounce_bullish": {"n": 5, "decided": 4, "win_rate": 90.0, "avg_mfe_atr": 1.1, "avg_mae_atr": 0.5}})
+    verdict, detail = alerts.filter_verdict(_make_signal("bounce", "bullish", conviction=9))
+    assert verdict == "UNDECIDED", (verdict, detail)
+    print("filter_verdict, low sample:      ", verdict, "-", detail)
+
+    # FAIL: win rate is comfortably sampled but below FILTER_MIN_WIN_RATE (55%),
+    # even though conviction clears its own bar.
+    _write_stats({"bounce_bullish": {"n": 400, "decided": 350, "win_rate": 47.0, "avg_mfe_atr": 0.8, "avg_mae_atr": 0.9}})
+    verdict, detail = alerts.filter_verdict(_make_signal("bounce", "bullish", conviction=9))
+    assert verdict == "FAIL", (verdict, detail)
+    assert "win rate" in detail.lower(), detail
+    print("filter_verdict, low win rate:    ", verdict, "-", detail)
+
+    # FAIL: win rate clears the bar but conviction (0, the default) doesn't.
+    _write_stats({"bounce_bullish": {"n": 400, "decided": 350, "win_rate": 60.0, "avg_mfe_atr": 1.2, "avg_mae_atr": 0.6}})
+    verdict, detail = alerts.filter_verdict(_make_signal("bounce", "bullish", conviction=0))
+    assert verdict == "FAIL", (verdict, detail)
+    assert "conviction" in detail.lower(), detail
+    print("filter_verdict, low conviction:  ", verdict, "-", detail)
+
+    # PASS: both bars cleared.
+    verdict, detail = alerts.filter_verdict(_make_signal("bounce", "bullish", conviction=8))
+    assert verdict == "PASS", (verdict, detail)
+    print("filter_verdict, both clear:      ", verdict, "-", detail)
+
+    # The PASS case should show up in the embed too -- checkmark in the
+    # title, and a leading "Filter: PASS" field.
+    pass_signal = _make_signal("bounce", "bullish", conviction=8)
+    embed = alerts.format_embed(pass_signal, alerts.option_leg_note(pass_signal))
+    assert "✅" in embed["title"], embed["title"]
+    pass_field_names = [f["name"] for f in embed["fields"]]
+    assert pass_field_names[0] == "Filter: PASS", pass_field_names
+    print("PASS embed title:", embed["title"])
 
     os.remove(STATS_PATH)
     print("\nAll alerts assertions passed.")
