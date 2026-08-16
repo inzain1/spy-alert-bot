@@ -70,6 +70,43 @@ def _atr(df: pd.DataFrame, length: int) -> pd.Series:
     return tr.ewm(alpha=1 / length, adjust=False, min_periods=length).mean()
 
 
+def htf_trend(df: pd.DataFrame, resample_minutes: int = None, ema_fast: int = None, ema_slow: int = None) -> str:
+    """Reads the trend on a slower timeframe by resampling the SAME bars
+    already passed in -- no extra network fetch needed, and automatically
+    walk-forward safe (it only ever sees bars up to "now", exactly like
+    everything else detect_signals() looks at).
+
+    Returns "bullish" when the resampled close sits above both a fast and
+    slow EMA on that slower timeframe (in that order), "bearish" for the
+    mirror case, and "neutral" when there's no clean stack (choppy or
+    transitioning) or not enough higher-timeframe bars have accumulated
+    yet to judge -- e.g. early in the trading history the bot has, or
+    right after a big change to HTF_RESAMPLE_MINUTES/HTF_EMA_SLOW."""
+    resample_minutes = resample_minutes or config.HTF_RESAMPLE_MINUTES
+    ema_fast = ema_fast or config.HTF_EMA_FAST
+    ema_slow = ema_slow or config.HTF_EMA_SLOW
+
+    if df.empty:
+        return "neutral"
+
+    htf = df.resample(f"{resample_minutes}min", label="left", closed="left").agg({
+        "Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum",
+    }).dropna(subset=["Close"])
+
+    if len(htf) < ema_slow + 1:
+        return "neutral"
+
+    ema_f = htf["Close"].ewm(span=ema_fast, adjust=False).mean().iloc[-1]
+    ema_s = htf["Close"].ewm(span=ema_slow, adjust=False).mean().iloc[-1]
+    close = htf["Close"].iloc[-1]
+
+    if close > ema_f > ema_s:
+        return "bullish"
+    if close < ema_f < ema_s:
+        return "bearish"
+    return "neutral"
+
+
 @dataclass
 class Zone:
     level: float
