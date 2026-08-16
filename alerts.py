@@ -76,12 +76,54 @@ def _conviction_label(score: int) -> str:
     return "Low"
 
 
+def filter_verdict(signal: Signal) -> tuple[str, str]:
+    """Combines the backtested win rate for this exact signal type with
+    this alert's own conviction score into a single PASS / FAIL / UNDECIDED
+    read, using the thresholds in config.py (FILTER_MIN_WIN_RATE,
+    FILTER_MIN_CONVICTION). This exists to speed up triage -- it is a
+    starting-point filter, not a validated edge. Both thresholds are
+    reasonable defaults, not numbers proven to separate winners from
+    losers yet; tune them in config.py as live results accumulate."""
+    stats = _load_backtest_stats()
+    entry = stats.get("by_signal", {}).get(f"{signal.kind}_{signal.direction}") if stats else None
+    min_n = stats.get("min_sample_for_display", 10) if stats else 10
+
+    if not entry or entry["decided"] < min_n:
+        return "UNDECIDED", "Not enough backtested history yet for this signal type to judge it."
+
+    win_rate = entry["win_rate"]
+    win_ok = win_rate >= config.FILTER_MIN_WIN_RATE
+    conv_ok = signal.conviction >= config.FILTER_MIN_CONVICTION
+
+    if win_ok and conv_ok:
+        return "PASS", (
+            f"{win_rate}% backtested win rate clears your {config.FILTER_MIN_WIN_RATE:.0f}% bar, "
+            f"and {signal.conviction}/10 conviction clears your {config.FILTER_MIN_CONVICTION}/10 bar."
+        )
+
+    misses = []
+    if not win_ok:
+        misses.append(f"win rate {win_rate}% is below your {config.FILTER_MIN_WIN_RATE:.0f}% bar")
+    if not conv_ok:
+        misses.append(f"conviction {signal.conviction}/10 is below your {config.FILTER_MIN_CONVICTION}/10 bar")
+    return "FAIL", (" and ".join(misses) + ".").capitalize()
+
+
+_VERDICT_EMOJI = {"PASS": "✅", "FAIL": "❌", "UNDECIDED": "⚠️"}
+
+
 def format_embed(signal: Signal, option_note: str) -> dict:
     direction_word = "Bullish" if signal.direction == "bullish" else "Bearish"
     conviction_word = _conviction_label(signal.conviction)
-    title = f"{direction_word} {_KIND_LABEL.get(signal.kind, signal.kind)} - {config.SYMBOL} ({conviction_word} conviction)"
+    verdict, verdict_detail = filter_verdict(signal)
+    verdict_emoji = _VERDICT_EMOJI.get(verdict, "")
+    title = (
+        f"{verdict_emoji} {direction_word} {_KIND_LABEL.get(signal.kind, signal.kind)} "
+        f"- {config.SYMBOL} ({conviction_word} conviction)"
+    )
 
     fields = [
+        {"name": f"Filter: {verdict}", "value": verdict_detail, "inline": False},
         {"name": "Price", "value": f"{signal.price:.2f}", "inline": True},
         {"name": "Time (ET)", "value": str(signal.timestamp)[:19], "inline": True},
     ]
@@ -137,6 +179,8 @@ def format_result_embed(outcome: dict) -> dict:
     ]
     if outcome.get("zone_label"):
         fields.append({"name": "Zone", "value": outcome["zone_label"], "inline": True})
+    if outcome.get("filter_verdict"):
+        fields.append({"name": "Filter at entry", "value": outcome["filter_verdict"], "inline": True})
 
     note = {
         "WIN": "Price reached the target distance before the stop.",
@@ -173,3 +217,7 @@ def send_alert(signal: Signal) -> bool:
 
     embed = format_embed(signal, option_leg_note(signal))
     resp = requests.post(config.DISCORD_WEBHOOK_URL, json={"embeds": [embed]}, timeout=10)
+    if resp.status_code >= 300:
+        print(f"[alerts] Discord webhook returned {resp.status_code}: {resp.text[:200]}")
+        return False
+    return True
