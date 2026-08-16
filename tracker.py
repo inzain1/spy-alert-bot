@@ -52,6 +52,7 @@ def record_open_position(signal: Signal, atr_at_entry: float) -> dict:
         "atr_at_entry": float(atr_at_entry),
         "target": float(signal.price + direction * TARGET_STOP_ATR_MULT * atr_at_entry),
         "stop": float(signal.price - direction * TARGET_STOP_ATR_MULT * atr_at_entry),
+        "conviction": int(signal.conviction),
     }
     positions = load_open_positions()
     positions.append(position)
@@ -131,5 +132,6 @@ def log_result(outcome: dict) -> None:
         "result": outcome["result"],
         "resolved_at": outcome["resolved_at"],
         "exit_price": outcome["exit_price"],
+        "conviction": outcome.get("conviction", 0),
     }
     pd.DataFrame([row]).to_csv(LIVE_RESULTS_LOG, mode="a", header=is_new, index=False)
