@@ -41,7 +41,7 @@ def save_open_positions(positions: list) -> None:
         json.dump(positions, f, indent=2, default=str)
 
 
-def record_open_position(signal: Signal, atr_at_entry: float) -> dict:
+def record_open_position(signal: Signal, atr_at_entry: float, filter_verdict: str = "") -> dict:
     direction = 1 if signal.direction == "bullish" else -1
     position = {
         "kind": signal.kind,
@@ -53,6 +53,7 @@ def record_open_position(signal: Signal, atr_at_entry: float) -> dict:
         "target": float(signal.price + direction * TARGET_STOP_ATR_MULT * atr_at_entry),
         "stop": float(signal.price - direction * TARGET_STOP_ATR_MULT * atr_at_entry),
         "conviction": int(signal.conviction),
+        "filter_verdict": filter_verdict,
     }
     positions = load_open_positions()
     positions.append(position)
@@ -133,5 +134,6 @@ def log_result(outcome: dict) -> None:
         "resolved_at": outcome["resolved_at"],
         "exit_price": outcome["exit_price"],
         "conviction": outcome.get("conviction", 0),
+        "filter_verdict": outcome.get("filter_verdict", ""),
     }
     pd.DataFrame([row]).to_csv(LIVE_RESULTS_LOG, mode="a", header=is_new, index=False)
