@@ -42,7 +42,10 @@ def log_alert(signal) -> None:
     with open(config.LOG_FILE, "a", newline="") as f:
         writer = csv.writer(f)
         if is_new:
-            writer.writerow(["timestamp", "kind", "direction", "price", "zone_label", "zone_level", "reasons"])
+            writer.writerow([
+                "timestamp", "kind", "direction", "price", "zone_label", "zone_level",
+                "reasons", "conviction", "conviction_reasons",
+            ])
         writer.writerow([
             signal.timestamp,
             signal.kind,
@@ -51,6 +54,8 @@ def log_alert(signal) -> None:
             signal.zone.label() if signal.zone else "",
             f"{signal.zone.level:.2f}" if signal.zone else "",
             " | ".join(signal.reasons),
+            signal.conviction,
+            " | ".join(signal.conviction_reasons),
         ])
 
 
