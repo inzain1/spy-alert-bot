@@ -1,37 +1,36 @@
 name: SPY backtest
-
 on:
   schedule:
-    - cron: "0 10 * * 6"  # every Saturday, 10:00 UTC -- market's closed, no rush
+    - cron: "0 10 * * 6"
   workflow_dispatch:
     inputs:
       period:
         description: "History window (yfinance period string, e.g. 60d, 30d)"
         type: string
         default: "60d"
-
+      htf_filter:
+        description: "Enable the higher-timeframe trend filter (uncheck to A/B compare against the un-filtered rules)"
+        type: boolean
+        default: true
 jobs:
   backtest:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-
       - name: Install dependencies
         run: pip install -r requirements.txt
-
       - name: Run backtest
+        env:
+          HTF_FILTER_ENABLED: ${{ inputs.htf_filter }}
         run: python backtest.py --period "${{ inputs.period || '60d' }}"
-
       - name: Upload results CSV
         uses: actions/upload-artifact@v4
         with:
           name: backtest-results
           path: backtest_results.csv
-
       - name: Commit updated stats summary
         run: |
           git config user.name "spy-alert-bot"
