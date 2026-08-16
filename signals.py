@@ -91,7 +91,10 @@ def _score_conviction(
             f"{clearance_atr:.1f}x ATR clearance from it)"
         )
     else:
-        spread_atr = abs(ema_fast - vwap) / atr if ema_fast is not None and vwap is not None and atr else 0.0
+        if ema_fast is not None and vwap is not None and atr:
+            spread_atr = abs(ema_fast - vwap) / atr
+        else:
+            spread_atr = 0.0
         structure_score = _clamp(spread_atr / 2.0 * 10, 0, 10)
         reasons.append(
             f"Structure {structure_score:.0f}/10 (EMA{config.EMA_FAST}/VWAP spread {spread_atr:.1f}x ATR)"
