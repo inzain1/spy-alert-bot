@@ -55,6 +55,33 @@ COOLDOWN_MINUTES = int(os.environ.get("COOLDOWN_MINUTES", 20))
 LOG_FILE = os.environ.get("LOG_FILE", "alerts_log.csv")
 STATE_FILE = os.environ.get("STATE_FILE", "state.json")
 
+# --- Higher-timeframe trend filter -----------------------------------------
+# Only let a signal through if its direction agrees with the trend on a
+# slower timeframe, built by resampling the same bars already fetched (no
+# extra network call, and automatically walk-forward safe in backtest.py
+# since it only ever sees bars up to "now"). Meant to cut down on signals
+# that fire during choppy, directionless stretches on the base interval.
+# A "neutral" higher-timeframe reading (no clean EMA stack, or not enough
+# higher-timeframe bars accumulated yet) doesn't filter anything -- there's
+# nothing confident to disagree with. Set HTF_FILTER_ENABLED=false to fall
+# back to the original single-timeframe rules. See indicators.htf_trend.
+HTF_FILTER_ENABLED = os.environ.get("HTF_FILTER_ENABLED", "true").lower() == "true"
+HTF_RESAMPLE_MINUTES = int(os.environ.get("HTF_RESAMPLE_MINUTES", 15))
+HTF_EMA_FAST = int(os.environ.get("HTF_EMA_FAST", 9))
+HTF_EMA_SLOW = int(os.environ.get("HTF_EMA_SLOW", 20))
+
+# Which signal kinds the filter actually applies to. Trend-following
+# signals only, by default -- a bounce is specifically meant to catch a
+# reversal AT a zone, which by definition happens before the slower
+# timeframe has flipped, so gating bounces on HTF agreement would filter
+# out exactly the early reversals they're designed to catch (this was
+# confirmed empirically: a blanket version of this filter ate the
+# project's own synthetic support-bounce test case). Breakout is left out
+# by default too, since a breakout against the prevailing HTF trend can
+# be a genuine early trend change rather than noise -- add "breakout" here
+# if you want to experiment with gating it as well.
+HTF_FILTER_KINDS = {k.strip() for k in os.environ.get("HTF_FILTER_KINDS", "trend").split(",") if k.strip()}
+
 # --- Quality filter -------------------------------------------------------
 # Combines the backtested win rate for this exact signal type with the
 # alert's own conviction score into a single PASS/FAIL/UNDECIDED verdict
