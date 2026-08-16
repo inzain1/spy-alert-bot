@@ -20,7 +20,7 @@ guarantee of anything.
 from dataclasses import dataclass, field
 
 import config
-from indicators import Zone
+from indicators import Zone, htf_trend
 
 
 @dataclass
@@ -212,10 +212,33 @@ def detect_signals(df, zones: list[Zone]) -> list[Signal]:
             conviction=conviction, conviction_reasons=conviction_reasons,
         ))
 
+    if config.HTF_FILTER_ENABLED and signals:
+        signals = _apply_htf_filter(signals, htf_trend(df))
+
     for s in signals:
         s.timestamp = last.name
 
     return _collapse_same_bar_duplicates(signals)
+
+
+def _apply_htf_filter(signals: list[Signal], htf: str) -> list[Signal]:
+    """Drops signals whose direction disagrees with the higher-timeframe
+    trend -- but only for the kinds listed in config.HTF_FILTER_KINDS
+    (trend-following signals by default; see config.py for why bounce is
+    deliberately excluded). Signals of other kinds pass through untouched.
+    A "neutral" htf reading (no clean trend, or not enough higher-timeframe
+    history yet) never filters anything -- there's nothing confident to
+    disagree with."""
+    if htf == "neutral":
+        return signals
+    survivors = []
+    for s in signals:
+        if s.kind not in config.HTF_FILTER_KINDS:
+            survivors.append(s)
+        elif s.direction == htf:
+            s.reasons.append(f"{config.HTF_RESAMPLE_MINUTES}m trend agrees ({htf})")
+            survivors.append(s)
+    return survivors
 
 
 def _collapse_same_bar_duplicates(signals: list[Signal]) -> list[Signal]:
