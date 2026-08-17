@@ -58,16 +58,17 @@ def _rsi(close: pd.Series, length: int) -> pd.Series:
     avg_loss = loss.ewm(alpha=1 / length, adjust=False, min_periods=length).mean()
     rs = avg_gain / avg_loss.replace(0, np.nan)
     rsi = 100 - (100 / (1 + rs))
+    # avg_loss == 0 makes `rs` NaN (division by the NaN we just substituted
+    # in above), which used to fall through to a blanket fillna(50) --
+    # silently reporting a flawless, zero-pullback uptrend as "neutral"
+    # momentum instead of maximally bullish. Resolve those correctly:
+    # RSI 100 where there were real gains and literally zero losses, RSI
+    # 50 only for the genuinely flat case (no movement at all -- avg_gain
+    # and avg_loss both 0). Warmup-period NaNs (avg_loss itself NaN, not
+    # yet 0) pass through this unchanged and are still caught by the
+    # trailing fillna(50) below, same as before.
+    rsi = rsi.where(avg_loss != 0, np.where(avg_gain > 0, 100.0, 50.0))
     return rsi.fillna(50)
-
-
-def _atr(df: pd.DataFrame, length: int) -> pd.Series:
-    high, low, close = df["High"], df["Low"], df["Close"]
-    prev_close = close.shift(1)
-    tr = pd.concat(
-        [high - low, (high - prev_close).abs(), (low - prev_close).abs()], axis=1
-    ).max(axis=1)
-    return tr.ewm(alpha=1 / length, adjust=False, min_periods=length).mean()
 
 
 def htf_trend(df: pd.DataFrame, resample_minutes: int = None, ema_fast: int = None, ema_slow: int = None) -> str:
