@@ -44,7 +44,10 @@ ZONE_TOUCH_ATR_MULT = float(os.environ.get("ZONE_TOUCH_ATR_MULT", 0.25))
 BREAKOUT_ATR_MULT = float(os.environ.get("BREAKOUT_ATR_MULT", 0.15))
 
 # Volume must be at least this multiple of the recent average to confirm
-# a bounce/rejection/breakout signal.
+# a bounce/rejection/breakout signal (a hard requirement for those three
+# kinds). Trend signals do NOT require this outright -- see the trend
+# block in signals.py -- volume below this line just drags that alert's
+# conviction score down instead of blocking it.
 VOLUME_CONFIRM_MULT = float(os.environ.get("VOLUME_CONFIRM_MULT", 1.3))
 
 # --- Signal hygiene -----------------------------------------------------
