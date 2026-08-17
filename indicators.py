@@ -71,6 +71,15 @@ def _rsi(close: pd.Series, length: int) -> pd.Series:
     return rsi.fillna(50)
 
 
+def _atr(df: pd.DataFrame, length: int) -> pd.Series:
+    high, low, close = df["High"], df["Low"], df["Close"]
+    prev_close = close.shift(1)
+    tr = pd.concat(
+        [high - low, (high - prev_close).abs(), (low - prev_close).abs()], axis=1
+    ).max(axis=1)
+    return tr.ewm(alpha=1 / length, adjust=False, min_periods=length).mean()
+
+
 def htf_trend(df: pd.DataFrame, resample_minutes: int = None, ema_fast: int = None, ema_slow: int = None) -> str:
     """Reads the trend on a slower timeframe by resampling the SAME bars
     already passed in -- no extra network fetch needed, and automatically
