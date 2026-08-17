@@ -1,58 +1,58 @@
 {
-  "generated_at": "2026-08-16T13:29:04+00:00",
+  "generated_at": "2026-08-17T18:42:15+00:00",
   "period": "60d",
   "interval": "5m",
-  "data_start": "2026-05-20 13:10:00-04:00",
-  "data_end": "2026-08-14 15:45:00-04:00",
+  "data_start": "2026-05-21 12:15:00-04:00",
+  "data_end": "2026-08-17 14:30:00-04:00",
   "target_stop_atr_mult": 1.0,
   "min_sample_for_display": 10,
   "overall": {
-    "n": 1546,
-    "decided": 1401,
-    "win_rate": 48.2
+    "n": 2528,
+    "decided": 2359,
+    "win_rate": 48.7
   },
   "by_signal": {
     "bounce_bearish": {
-      "n": 329,
-      "decided": 297,
-      "win_rate": 46.8,
+      "n": 335,
+      "decided": 303,
+      "win_rate": 46.5,
       "avg_mfe_atr": 0.9,
-      "avg_mae_atr": 0.86
+      "avg_mae_atr": 0.87
     },
     "bounce_bullish": {
-      "n": 331,
-      "decided": 300,
-      "win_rate": 47.3,
-      "avg_mfe_atr": 0.8,
+      "n": 329,
+      "decided": 296,
+      "win_rate": 47.0,
+      "avg_mfe_atr": 0.79,
       "avg_mae_atr": 0.94
     },
     "breakout_bearish": {
-      "n": 326,
-      "decided": 291,
-      "win_rate": 47.1,
+      "n": 336,
+      "decided": 299,
+      "win_rate": 45.8,
       "avg_mfe_atr": 0.89,
-      "avg_mae_atr": 0.85
+      "avg_mae_atr": 0.86
     },
     "breakout_bullish": {
-      "n": 315,
-      "decided": 283,
-      "win_rate": 49.5,
-      "avg_mfe_atr": 0.83,
+      "n": 312,
+      "decided": 279,
+      "win_rate": 48.7,
+      "avg_mfe_atr": 0.82,
       "avg_mae_atr": 0.88
     },
     "trend_bearish": {
-      "n": 129,
-      "decided": 120,
-      "win_rate": 50.0,
+      "n": 566,
+      "decided": 551,
+      "win_rate": 51.5,
       "avg_mfe_atr": 0.89,
-      "avg_mae_atr": 0.83
+      "avg_mae_atr": 0.82
     },
     "trend_bullish": {
-      "n": 116,
-      "decided": 110,
-      "win_rate": 51.8,
-      "avg_mfe_atr": 0.88,
-      "avg_mae_atr": 0.82
+      "n": 650,
+      "decided": 631,
+      "win_rate": 49.4,
+      "avg_mfe_atr": 0.86,
+      "avg_mae_atr": 0.89
     }
   }
 }
