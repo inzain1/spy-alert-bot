@@ -52,11 +52,13 @@ def main():
     # --- Unit-level: trend setups (no zone -- EMA/VWAP spread instead) -----
     wide_bar = _bar(rsi=68, close=650.0)
     wide_score, wide_reasons = _score_conviction(
-        "bullish", wide_bar, atr, None, vol_ratio=2.5, ema_fast=648.0, vwap=646.0,  # 2.0x ATR spread -> established trend
+        "bullish", wide_bar, atr, None, vol_ratio=2.5,
+        ema_fast=648.0, ema_slow=647.0, vwap=646.0,  # 2.0x ATR spread, full stack -> established trend
     )
     tight_bar = _bar(rsi=51, close=650.0)
     tight_score, tight_reasons = _score_conviction(
-        "bullish", tight_bar, atr, None, vol_ratio=1.32, ema_fast=647.1, vwap=647.0,  # 0.1x ATR spread -> fresh/wobbly
+        "bullish", tight_bar, atr, None, vol_ratio=1.32,
+        ema_fast=647.1, ema_slow=647.0, vwap=647.0,  # 0.1x ATR spread, barely stacked -> fresh/wobbly
     )
     print(f"\nWide-spread trend setup:  {wide_score}/10")
     for r in wide_reasons:
@@ -68,6 +70,31 @@ def main():
     assert 0 <= wide_score <= 10 and 0 <= tight_score <= 10
     assert wide_score > tight_score, \
         f"expected the wider, more established trend stack to outscore the barely-formed one ({wide_score} vs {tight_score})"
+
+    # --- Unit-level: soft-floor trend lean, no full stack yet --------------
+    # signals.py's trend rule now only requires Close > EMA_fast and RSI >
+    # 50 to fire at all (see detect_signals) -- the full EMA-fast/
+    # EMA-slow/VWAP stack is no longer mandatory, just a conviction boost.
+    # Same RSI, volume, and EMA-fast/VWAP spread in both cases below --
+    # only ema_slow's position changes, which is exactly what flips
+    # full_stack in _score_conviction. This isolates that one effect and
+    # confirms the broken-stack lean still scores validly, just lower.
+    lean_bar = _bar(rsi=55, close=650.0)
+    lean_score, lean_reasons = _score_conviction(
+        "bullish", lean_bar, atr, None, vol_ratio=1.0,
+        ema_fast=649.0, ema_slow=649.5, vwap=647.0,  # ema_slow > ema_fast -- stack order broken
+    )
+    stacked_bar = _bar(rsi=55, close=650.0)
+    stacked_score, stacked_reasons = _score_conviction(
+        "bullish", stacked_bar, atr, None, vol_ratio=1.0,
+        ema_fast=649.0, ema_slow=648.0, vwap=647.0,  # same EMA_fast/VWAP spread, Close > EMA_fast > EMA_slow > VWAP holds
+    )
+    assert any("partial stack only" in r for r in lean_reasons), lean_reasons
+    assert any("full EMA/VWAP stack confirmed" in r for r in stacked_reasons), stacked_reasons
+    assert stacked_score > lean_score, \
+        f"expected the fully-stacked setup to outscore the broken-stack lean of the same spread ({stacked_score} vs {lean_score})"
+    print(f"\nUnstacked lean (floor only, same spread): {lean_score}/10")
+    print(f"Full stack confirmed, same spread:         {stacked_score}/10")
 
     # --- Integration-level: real pipeline over synthetic data --------------
     df = make_synthetic_bars()
