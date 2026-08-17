@@ -6,9 +6,14 @@ alerts. Three signal types, all directional (bullish/bearish):
                  momentum + volume confirm the reaction.
   2. BREAKOUT -- price closes decisively through a well-tested zone with
                  above-average volume (continuation, not reaction).
-  3. TREND    -- price is riding the fast EMA above/below the slow EMA and
-                 VWAP, with RSI confirming -- a "the trend is your friend"
-                 signal independent of any zone.
+  3. TREND    -- price is on the right side of the fast EMA with RSI
+                 agreeing -- a "the trend is your friend" signal
+                 independent of any zone. This is a soft floor, not a
+                 strict requirement: a full EMA-fast/EMA-slow/VWAP stack,
+                 a stronger RSI push, and above-average volume all raise
+                 the conviction score instead of gating the signal
+                 outright, so a real-but-early lean still gets reported
+                 (as a lower-conviction alert) rather than staying silent.
 
 Every signal carries the exact numbers that triggered it so alerts are
 auditable, not just "the bot says buy." Each signal also carries a 0-10
@@ -50,6 +55,7 @@ def _score_conviction(
     zone: Zone | None,
     vol_ratio: float,
     ema_fast: float | None = None,
+    ema_slow: float | None = None,
     vwap: float | None = None,
 ) -> tuple[int, list[str]]:
     """Rough 0-10 read of how technically strong this particular signal
@@ -64,7 +70,11 @@ def _score_conviction(
         the zone is (touches) and how decisively price cleared it
         (ATR-scaled distance). For trend signals (no zone), how separated
         the fast EMA and VWAP are (a wider stack = a more established
-        trend, not a fresh, wobbly one).
+        trend, not a fresh, wobbly one), halved unless the full
+        EMA-fast/EMA-slow/VWAP stack is actually lined up in order --
+        trend signals only need a soft directional lean to fire at all
+        (see detect_signals), so this is what tells a fully-confirmed
+        trend apart from a bare, early one.
 
     This is a heuristic, not a validated predictor -- treat it as a
     "does this look like a clean technical setup" gauge, not an edge
@@ -95,9 +105,23 @@ def _score_conviction(
             spread_atr = abs(ema_fast - vwap) / atr
         else:
             spread_atr = 0.0
-        structure_score = _clamp(spread_atr / 2.0 * 10, 0, 10)
+        spread_score = _clamp(spread_atr / 2.0 * 10, 0, 10)
+
+        full_stack = False
+        if ema_fast is not None and ema_slow is not None and vwap is not None:
+            if direction == "bullish":
+                full_stack = last["Close"] > ema_fast > ema_slow > vwap
+            else:
+                full_stack = last["Close"] < ema_fast < ema_slow < vwap
+
+        # A signal that only clears the soft directional floor (see
+        # detect_signals) but hasn't got the full EMA/VWAP stack lined up
+        # yet is a real lean, just an early/unconfirmed one -- halve the
+        # spread-based score rather than zeroing it out.
+        structure_score = spread_score if full_stack else spread_score * 0.5
         reasons.append(
-            f"Structure {structure_score:.0f}/10 (EMA{config.EMA_FAST}/VWAP spread {spread_atr:.1f}x ATR)"
+            f"Structure {structure_score:.0f}/10 (EMA{config.EMA_FAST}/VWAP spread {spread_atr:.1f}x ATR, "
+            + ("full EMA/VWAP stack confirmed)" if full_stack else "partial stack only)")
         )
 
     overall = int(round(_clamp((vol_score + momentum_score + structure_score) / 3, 0, 10)))
@@ -181,32 +205,43 @@ def detect_signals(df, zones: list[Zone]) -> list[Signal]:
             ))
 
     # --- Trend continuation (no zone required) -----------------------------
+    # Only a soft directional floor is required for a trend signal to fire
+    # at all: price on the right side of the fast EMA, RSI agreeing. This
+    # used to also hard-require the full EMA-fast/EMA-slow/VWAP stack, a
+    # tighter 50-75/25-50 RSI band, and above-average volume -- all real,
+    # useful confirmations, but requiring every one of them simultaneously
+    # meant a lot of genuine, tradeable directional drift (steady but
+    # light-volume, or not yet fully stacked) produced silence instead of
+    # a signal. Those checks now feed the conviction score instead (see
+    # _score_conviction) -- a fresh/partial lean still gets reported, just
+    # as a lower-conviction alert, while a fully-confirmed setup like the
+    # old rule required still scores at the top of the range.
     ema_fast_col, ema_slow_col = f"EMA{config.EMA_FAST}", f"EMA{config.EMA_SLOW}"
     ema_fast, ema_slow, vwap = last[ema_fast_col], last[ema_slow_col], last["VWAP"]
 
-    if last["Close"] > ema_fast > ema_slow > vwap and 50 < last["RSI"] < 75 and vol_ok:
+    if last["Close"] > ema_fast and last["RSI"] > 50:
         conviction, conviction_reasons = _score_conviction(
-            "bullish", last, atr, None, vol_ratio, ema_fast=ema_fast, vwap=vwap,
+            "bullish", last, atr, None, vol_ratio, ema_fast=ema_fast, ema_slow=ema_slow, vwap=vwap,
         )
         signals.append(Signal(
             kind="trend", direction="bullish", price=float(last["Close"]), zone=None,
             reasons=[
-                f"Price above EMA{config.EMA_FAST} above EMA{config.EMA_SLOW} above VWAP (stacked uptrend)",
-                f"RSI in bullish zone ({last['RSI']:.0f})",
+                f"Price above EMA{config.EMA_FAST} ({ema_fast:.2f})",
+                f"RSI on the bullish side of 50 ({last['RSI']:.0f})",
                 f"Volume {vol_ratio:.1f}x recent average",
             ],
             conviction=conviction, conviction_reasons=conviction_reasons,
         ))
 
-    if last["Close"] < ema_fast < ema_slow < vwap and 25 < last["RSI"] < 50 and vol_ok:
+    if last["Close"] < ema_fast and last["RSI"] < 50:
         conviction, conviction_reasons = _score_conviction(
-            "bearish", last, atr, None, vol_ratio, ema_fast=ema_fast, vwap=vwap,
+            "bearish", last, atr, None, vol_ratio, ema_fast=ema_fast, ema_slow=ema_slow, vwap=vwap,
         )
         signals.append(Signal(
             kind="trend", direction="bearish", price=float(last["Close"]), zone=None,
             reasons=[
-                f"Price below EMA{config.EMA_FAST} below EMA{config.EMA_SLOW} below VWAP (stacked downtrend)",
-                f"RSI in bearish zone ({last['RSI']:.0f})",
+                f"Price below EMA{config.EMA_FAST} ({ema_fast:.2f})",
+                f"RSI on the bearish side of 50 ({last['RSI']:.0f})",
                 f"Volume {vol_ratio:.1f}x recent average",
             ],
             conviction=conviction, conviction_reasons=conviction_reasons,
