@@ -61,9 +61,20 @@ def _score_conviction(
     """Rough 0-10 read of how technically strong this particular signal
     looks, from three equally-weighted sub-scores:
 
-      - Volume: how far above the confirmation threshold volume actually
-        ran (a bare-minimum squeak past VOLUME_CONFIRM_MULT scores low; a
-        real volume spike scores high).
+      - Volume: for zone-based signals (bounce/breakout), how far above
+        the confirmation threshold volume actually ran (a bare-minimum
+        squeak past VOLUME_CONFIRM_MULT scores low; a real volume spike
+        scores high) -- those two kinds only ever reach this function
+        after already clearing that gate (see detect_signals), so 0/10
+        there means "barely squeaked past it," never "no volume." Trend
+        signals are NOT volume-gated, so an ordinary, average-volume bar
+        is the normal case for them, not a red flag -- scored instead
+        against "average volume" as the midpoint: 0 at no volume, ~5 at
+        the recent average, 10 at double the average or more. (Confirmed
+        live: without this split, every trend alert's volume sub-score
+        floored at 0-1/10 despite genuinely varied 0.5x-0.8x readings,
+        because the gate-anchored scale doesn't apply to an ungated
+        signal.)
       - Momentum: how far RSI has pushed past the neutral 50 line in the
         signal's direction.
       - Structure: for zone-based signals (bounce/breakout), how tested
@@ -83,8 +94,11 @@ def _score_conviction(
     """
     reasons: list[str] = []
 
-    vol_span = max(3.0 - config.VOLUME_CONFIRM_MULT, 0.01)
-    vol_score = _clamp((vol_ratio - config.VOLUME_CONFIRM_MULT) / vol_span * 10, 0, 10)
+    if zone is not None:
+        vol_span = max(3.0 - config.VOLUME_CONFIRM_MULT, 0.01)
+        vol_score = _clamp((vol_ratio - config.VOLUME_CONFIRM_MULT) / vol_span * 10, 0, 10)
+    else:
+        vol_score = _clamp(vol_ratio / 2.0 * 10, 0, 10)
     reasons.append(f"Volume {vol_score:.0f}/10 ({vol_ratio:.1f}x recent average)")
 
     rsi_edge = (last["RSI"] - 50) if direction == "bullish" else (50 - last["RSI"])
