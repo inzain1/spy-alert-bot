@@ -71,6 +71,40 @@ def main():
     assert wide_score > tight_score, \
         f"expected the wider, more established trend stack to outscore the barely-formed one ({wide_score} vs {tight_score})"
 
+    # --- Unit-level: trend volume scale is NOT anchored to the old gate ----
+    # Real bug found live: every trend alert's volume sub-score read 0-1/10
+    # despite genuinely varied 0.5x-0.8x readings, because the volume score
+    # was still anchored to VOLUME_CONFIRM_MULT (1.3x) -- a threshold that
+    # only zone-based (bounce/breakout) signals are actually gated on.
+    # Trend signals fire with no volume gate at all (see detect_signals),
+    # so ordinary, average volume must NOT floor out at 0 here.
+    avg_vol_bar = _bar(rsi=55, close=650.0)
+    avg_vol_score, avg_vol_reasons = _score_conviction(
+        "bullish", avg_vol_bar, atr, None, vol_ratio=1.0,  # exactly average volume -- the normal case for an ungated trend signal
+        ema_fast=648.0, ema_slow=647.0, vwap=646.0,
+    )
+    assert not any("Volume 0/10" in r for r in avg_vol_reasons), \
+        f"average volume (1.0x) should not floor the trend volume sub-score at 0: {avg_vol_reasons}"
+    below_gate_bar = _bar(rsi=55, close=650.0)
+    below_gate_score, below_gate_reasons = _score_conviction(
+        "bullish", below_gate_bar, atr, None, vol_ratio=0.7,  # below the old 1.3x gate, but a real, non-trivial reading
+        ema_fast=648.0, ema_slow=647.0, vwap=646.0,
+    )
+    assert not any("Volume 0/10" in r for r in below_gate_reasons), \
+        f"0.7x volume should not floor the trend volume sub-score at 0 either: {below_gate_reasons}"
+    # Zone-based (bounce/breakout) signals are still volume-gated in
+    # detect_signals, so their scale should still floor near the gate --
+    # confirm the split didn't accidentally loosen that side too.
+    barely_gated_zone_bar = _bar(rsi=55, close=zone.level + 0.1)
+    barely_gated_score, barely_gated_reasons = _score_conviction(
+        "bullish", barely_gated_zone_bar, atr, zone, vol_ratio=1.31,  # just barely past the 1.3x gate
+    )
+    assert any("Volume 0/10" in r for r in barely_gated_reasons), \
+        f"a zone-based signal barely past the volume gate should still floor near 0: {barely_gated_reasons}"
+    print(f"\nAverage-volume trend (1.0x): {avg_vol_reasons[0]}")
+    print(f"Below-gate trend (0.7x):     {below_gate_reasons[0]}")
+    print(f"Barely-gated zone (1.31x):   {barely_gated_reasons[0]}")
+
     # --- Unit-level: soft-floor trend lean, no full stack yet --------------
     # signals.py's trend rule now only requires Close > EMA_fast and RSI >
     # 50 to fire at all (see detect_signals) -- the full EMA-fast/
