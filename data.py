@@ -17,13 +17,16 @@ import yfinance as yf
 import config
 
 
-def _interval_minutes(interval: str) -> int:
+def interval_minutes(interval: str) -> int:
     """Parses a yfinance-style interval string (e.g. "5m") into minutes.
     Only minute-based intervals are supported -- that's the only kind this
-    project uses (see config.INTERVAL)."""
+    project uses (see config.INTERVAL). Not private (no leading
+    underscore) since alerts.py also reuses this -- to turn a signal's
+    bar-open timestamp into the bar's close time for display, see
+    alerts.format_embed()."""
     if interval.endswith("m"):
         return int(interval[:-1])
-    raise ValueError(f"Unsupported interval format for staleness check: {interval!r}")
+    raise ValueError(f"Unsupported interval format: {interval!r}")
 
 
 def fetch_bars(symbol: str = None, interval: str = None, period: str = None, now=None) -> pd.DataFrame:
@@ -70,7 +73,7 @@ def fetch_bars(symbol: str = None, interval: str = None, period: str = None, now
     # only seconds old genuinely does have near-zero volume so far.
     if not df.empty:
         now_et = now or pd.Timestamp.now(tz="America/New_York")
-        bar_end = df.index[-1] + pd.Timedelta(minutes=_interval_minutes(interval))
+        bar_end = df.index[-1] + pd.Timedelta(minutes=interval_minutes(interval))
         if now_et < bar_end:
             df = df.iloc[:-1]
 
