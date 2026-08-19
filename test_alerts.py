@@ -74,6 +74,17 @@ def main():
     assert embed["fields"][field_names.index("Backtested track record")]["value"] == line
     print("\nformat_embed field order:", field_names)
 
+    # "Time (ET, bar close)" should show the bar's CLOSE time (open + one
+    # interval), not the open time signal.timestamp actually holds -- a
+    # real bug found live: displaying the open time made every alert look
+    # like it arrived "5 minutes late" even though it fired right on
+    # schedule (main.py only acts on a bar once it's fully closed).
+    time_field = next(f for f in embed["fields"] if f["name"].startswith("Time (ET"))
+    assert time_field["name"] == "Time (ET, bar close)", time_field
+    assert time_field["value"] == "2026-08-14 11:15:00", \
+        f"expected the 11:10 bar-open fixture timestamp shown as its 11:15 close (5m interval), got {time_field}"
+    print("Time field:", time_field)
+
     # Conviction field: present, titled with the score, body has the
     # volume/momentum/structure breakdown lines (see signals._score_conviction).
     conviction_field_names = [n for n in field_names if n.startswith("Conviction:")]
