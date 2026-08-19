@@ -48,6 +48,24 @@ def _clamp(x: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, x))
 
 
+# Conviction banding, shared between alerts.py (display label, e.g. "High
+# conviction") and backtest.py (segments win-rate stats per tier so
+# filter_verdict() can judge an alert against its OWN tier's track record
+# instead of one blanket number for the whole kind/direction). Defined once
+# here so the two can never drift apart -- an alert that displays as "High
+# conviction" is guaranteed to be graded against the "high" tier's stats.
+CONVICTION_TIERS = ("low", "medium", "high")
+
+
+def conviction_tier(score: int) -> str:
+    """0-10 conviction score -> "low" / "medium" / "high" band."""
+    if score >= 8:
+        return "high"
+    if score >= 5:
+        return "medium"
+    return "low"
+
+
 def _score_conviction(
     direction: str,
     last,
