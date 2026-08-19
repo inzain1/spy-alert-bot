@@ -35,7 +35,7 @@ import pandas as pd
 import config
 from data import fetch_bars
 from indicators import add_core_indicators, build_zones
-from signals import detect_signals, Signal
+from signals import detect_signals, Signal, conviction_tier, CONVICTION_TIERS
 
 # Where the compact per-signal-type summary gets written. alerts.py reads
 # this (if present) to attach a "backtested track record" line to each
@@ -159,6 +159,8 @@ def summarize(outcomes: list[Outcome]) -> pd.DataFrame:
         "kind": o.signal.kind,
         "direction": o.signal.direction,
         "price": o.signal.price,
+        "conviction": o.signal.conviction,
+        "conviction_tier": conviction_tier(o.signal.conviction),
         "result": o.result,
         "bars_to_resolve": o.bars_to_resolve,
         "mfe_atr": round(o.mfe_atr, 2),
@@ -185,6 +187,21 @@ def print_report(df: pd.DataFrame) -> None:
             f"win_rate={win_rate:5.1f}%  avg_mfe={g['mfe_atr'].mean():.2f} ATR  avg_mae={g['mae_atr'].mean():.2f} ATR"
         )
 
+    # Same breakdown again, but segmented by conviction tier too -- this is
+    # the view that matters for judging whether filter_verdict()'s
+    # per-tier PASS/FAIL logic (see alerts.py) is working as intended: a
+    # kind/direction whose blanket win rate looks mediocre can still have
+    # a genuinely strong "high" tier hiding inside it, and vice versa.
+    if "conviction_tier" in df.columns:
+        print("\nBy kind + direction + conviction tier:")
+        for (kind, direction, tier), g in df.groupby(["kind", "direction", "conviction_tier"]):
+            decided_g = g[g["result"] != "UNDECIDED"]
+            win_rate = (decided_g["result"] == "WIN").mean() * 100 if len(decided_g) else float("nan")
+            print(
+                f"  {kind:>9s}/{direction:<8s}/{tier:<6s}  n={len(g):3d}  decided={len(decided_g):3d}  "
+                f"win_rate={win_rate:5.1f}%  avg_mfe={g['mfe_atr'].mean():.2f} ATR  avg_mae={g['mae_atr'].mean():.2f} ATR"
+            )
+
     overall_decided = df[df["result"] != "UNDECIDED"]
     overall_wr = (overall_decided["result"] == "WIN").mean() * 100 if len(overall_decided) else float("nan")
     print(f"\nOverall win rate (decided only): {overall_wr:.1f}%  (target/stop = {TARGET_STOP_ATR_MULT} ATR each way)")
@@ -195,27 +212,55 @@ def print_report(df: pd.DataFrame) -> None:
     )
 
 
+def _group_stats(g: pd.DataFrame) -> dict:
+    """{n, decided, win_rate, avg_mfe_atr, avg_mae_atr} for one slice of
+    outcomes -- shared by the blanket per-kind/direction entry and each
+    per-tier entry inside it, so both are computed the exact same way."""
+    decided_g = g[g["result"] != "UNDECIDED"]
+    win_rate = round((decided_g["result"] == "WIN").mean() * 100, 1) if len(decided_g) else None
+    return {
+        "n": int(len(g)),
+        "decided": int(len(decided_g)),
+        "win_rate": win_rate,
+        "avg_mfe_atr": round(float(g["mfe_atr"].mean()), 2) if len(g) else None,
+        "avg_mae_atr": round(float(g["mae_atr"].mean()), 2) if len(g) else None,
+    }
+
+
 def build_stats_summary(df: pd.DataFrame, period: str, interval: str) -> dict:
     """Compact, JSON-able summary of backtest results, keyed by
     "<kind>_<direction>" for an easy lookup from alerts.py. Kept separate
     from the full per-signal CSV (backtest_results.csv) so the file
-    committed back to the repo for the live bot to read stays small."""
+    committed back to the repo for the live bot to read stays small.
+
+    Each entry carries both a blanket win rate for the whole kind/direction
+    (kept for backward compatibility and as a fallback when a tier doesn't
+    have enough history yet) AND a "tiers" breakdown segmented by
+    conviction band (see signals.conviction_tier). alerts.filter_verdict()
+    reads the tier matching each alert's own conviction score, not the
+    blanket number -- a blanket win rate mixes barely-qualifying
+    low-conviction signals in with clean high-conviction ones, which
+    defeats the point of scoring conviction at all. Expect the tiers to
+    have noticeably smaller sample sizes than the blanket entry, especially
+    early on -- splitting one bucket into three means each needs its own
+    history to accumulate before it clears min_sample_for_display."""
     by_signal = {}
-    for (kind, direction), g in df.groupby(["kind", "direction"]):
-        decided_g = g[g["result"] != "UNDECIDED"]
-        win_rate = round((decided_g["result"] == "WIN").mean() * 100, 1) if len(decided_g) else None
-        by_signal[f"{kind}_{direction}"] = {
-            "n": int(len(g)),
-            "decided": int(len(decided_g)),
-            "win_rate": win_rate,
-            "avg_mfe_atr": round(float(g["mfe_atr"].mean()), 2),
-            "avg_mae_atr": round(float(g["mae_atr"].mean()), 2),
-        }
+    if not df.empty:
+        for (kind, direction), g in df.groupby(["kind", "direction"]):
+            entry = _group_stats(g)
+            tiers = {}
+            for tier in CONVICTION_TIERS:
+                tier_g = g[g["conviction_tier"] == tier]
+                if len(tier_g):
+                    tiers[tier] = _group_stats(tier_g)
+            entry["tiers"] = tiers
+            by_signal[f"{kind}_{direction}"] = entry
 
     decided_all = df[df["result"] != "UNDECIDED"] if not df.empty else df
     overall_wr = round((decided_all["result"] == "WIN").mean() * 100, 1) if len(decided_all) else None
 
     return {
+        "schema_version": 2,  # v2 adds per-signal "tiers"; v1 readers just won't see it
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "period": period,
         "interval": interval,
