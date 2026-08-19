@@ -7,9 +7,11 @@ DISCORD_WEBHOOK_URL (see config.py / README).
 import json
 import os
 
+import pandas as pd
 import requests
 
 import config
+from data import interval_minutes
 from signals import Signal
 
 _COLOR_BULLISH = 0x2ECC71  # green
@@ -122,10 +124,18 @@ def format_embed(signal: Signal, option_note: str) -> dict:
         f"- {config.SYMBOL} ({conviction_word} conviction)"
     )
 
+    # signal.timestamp is the bar's OPEN time (e.g. "11:50" for the
+    # 11:50-11:55 bar) -- main.py only ever acts on a bar once it's fully
+    # closed (see data.fetch_bars), so displaying the open time made every
+    # alert look like it arrived "5 minutes late" even though it fired
+    # right on schedule. Show the bar's close time instead -- when this
+    # bar's data (and therefore the alert) actually became final.
+    bar_close = pd.Timestamp(signal.timestamp) + pd.Timedelta(minutes=interval_minutes(config.INTERVAL))
+
     fields = [
         {"name": f"Filter: {verdict}", "value": verdict_detail, "inline": False},
         {"name": "Price", "value": f"{signal.price:.2f}", "inline": True},
-        {"name": "Time (ET)", "value": str(signal.timestamp)[:19], "inline": True},
+        {"name": "Time (ET, bar close)", "value": str(bar_close)[:19], "inline": True},
     ]
     if signal.zone is not None:
         fields.append({
