@@ -12,7 +12,7 @@ import requests
 
 import config
 from data import interval_minutes
-from signals import Signal
+from signals import Signal, conviction_tier
 
 _COLOR_BULLISH = 0x2ECC71  # green
 _COLOR_BEARISH = 0xE74C3C  # red
@@ -41,10 +41,16 @@ def _load_backtest_stats() -> dict | None:
 
 
 def backtest_context_line(signal: Signal) -> str:
-    """Plain-English summary of how this exact signal type has performed
-    historically, pulled from the most recent backtest.py run. This is
-    what keeps the live alerts honest -- the Discord message carries its
-    own track record instead of you having to go check a spreadsheet."""
+    """Plain-English summary of how signals in THIS exact conviction tier
+    have performed historically, pulled from the most recent backtest.py
+    run. This is what keeps the live alerts honest -- the Discord message
+    carries its own track record instead of you having to go check a
+    spreadsheet.
+
+    Segmented by conviction tier (not just kind/direction) so a high-
+    conviction alert is judged against high-conviction history, not diluted
+    by every barely-qualifying low-conviction one of the same kind -- see
+    backtest.build_stats_summary() for how the "tiers" breakdown is built."""
     stats = _load_backtest_stats()
     if not stats:
         return "No backtest run yet. Run backtest.py (see README) to start tracking this signal's track record."
@@ -54,58 +60,83 @@ def backtest_context_line(signal: Signal) -> str:
         return "No backtest history yet for this specific signal type."
 
     min_n = stats.get("min_sample_for_display", 10)
-    if entry["decided"] < min_n:
-        return f"Only {entry['decided']} historical decided signals so far -- too few to trust a win rate yet."
+    tier = conviction_tier(signal.conviction)
+    tier_label = _conviction_label(signal.conviction).lower()
+    tier_entry = entry.get("tiers", {}).get(tier)
+
+    if not tier_entry or tier_entry["decided"] < min_n:
+        got = tier_entry["decided"] if tier_entry else 0
+        overall_note = ""
+        if entry["decided"] >= min_n:
+            overall_note = f" (all conviction levels combined: {entry['win_rate']}% over {entry['decided']} signals.)"
+        return (
+            f"Only {got} decided {tier_label}-conviction signals so far -- too few to trust a win rate yet."
+            f"{overall_note}"
+        )
 
     generated = (stats.get("generated_at") or "unknown date")[:10]
     period = stats.get("period", "?")
     target_stop = stats.get("target_stop_atr_mult", "?")
     return (
-        f"{entry['win_rate']}% win rate over {entry['decided']} decided signals "
+        f"{tier_entry['win_rate']}% win rate over {tier_entry['decided']} decided {tier_label}-conviction signals "
         f"(last {period}, backtested {generated}). Target/stop = {target_stop} ATR "
         f"each way -- 50% is breakeven at that ratio."
     )
 
 
 def _conviction_label(score: int) -> str:
-    """Rough banding for signal.conviction (0-10, see signals._score_conviction).
-    High = clean, well-confirmed technical setup. Low = the rules barely
-    cleared their thresholds -- still a valid signal, just a weaker one."""
-    if score >= 8:
-        return "High"
-    if score >= 5:
-        return "Medium"
-    return "Low"
+    """Rough banding for signal.conviction (0-10, see signals._score_conviction
+    and signals.conviction_tier). High = clean, well-confirmed technical
+    setup. Low = the rules barely cleared their thresholds -- still a valid
+    signal, just a weaker one."""
+    return {"high": "High", "medium": "Medium", "low": "Low"}[conviction_tier(score)]
 
 
 def filter_verdict(signal: Signal) -> tuple[str, str]:
-    """Combines the backtested win rate for this exact signal type with
-    this alert's own conviction score into a single PASS / FAIL / UNDECIDED
+    """Combines the backtested win rate for THIS SIGNAL'S OWN CONVICTION
+    TIER with its conviction score into a single PASS / FAIL / UNDECIDED
     read, using the thresholds in config.py (FILTER_MIN_WIN_RATE,
     FILTER_MIN_CONVICTION). This exists to speed up triage -- it is a
     starting-point filter, not a validated edge. Both thresholds are
     reasonable defaults, not numbers proven to separate winners from
-    losers yet; tune them in config.py as live results accumulate."""
+    losers yet; tune them in config.py as live results accumulate.
+
+    Segmented by conviction tier (see backtest.build_stats_summary): a
+    blanket win rate for every trend/bullish alert regardless of how
+    strong that particular alert looked gave low- and high-conviction
+    alerts of the same kind an identical grade, which defeated the point
+    of scoring conviction at all. Each alert is now judged against its own
+    tier's actual track record -- expect more UNDECIDED verdicts at first,
+    since splitting one bucket into three means each needs its own history
+    to build up before it's trustworthy."""
     stats = _load_backtest_stats()
     entry = stats.get("by_signal", {}).get(f"{signal.kind}_{signal.direction}") if stats else None
     min_n = stats.get("min_sample_for_display", 10) if stats else 10
 
-    if not entry or entry["decided"] < min_n:
-        return "UNDECIDED", "Not enough backtested history yet for this signal type to judge it."
+    tier = conviction_tier(signal.conviction)
+    tier_label = _conviction_label(signal.conviction).lower()
+    tier_entry = entry.get("tiers", {}).get(tier) if entry else None
 
-    win_rate = entry["win_rate"]
+    if not tier_entry or tier_entry["decided"] < min_n:
+        return "UNDECIDED", (
+            f"Not enough backtested history yet for {tier_label}-conviction "
+            f"{signal.kind}/{signal.direction} signals to judge this one."
+        )
+
+    win_rate = tier_entry["win_rate"]
     win_ok = win_rate >= config.FILTER_MIN_WIN_RATE
     conv_ok = signal.conviction >= config.FILTER_MIN_CONVICTION
 
     if win_ok and conv_ok:
         return "PASS", (
-            f"{win_rate}% backtested win rate clears your {config.FILTER_MIN_WIN_RATE:.0f}% bar, "
-            f"and {signal.conviction}/10 conviction clears your {config.FILTER_MIN_CONVICTION}/10 bar."
+            f"{win_rate}% backtested win rate for {tier_label}-conviction {signal.kind}/{signal.direction} signals "
+            f"clears your {config.FILTER_MIN_WIN_RATE:.0f}% bar, and {signal.conviction}/10 conviction clears "
+            f"your {config.FILTER_MIN_CONVICTION}/10 bar."
         )
 
     misses = []
     if not win_ok:
-        misses.append(f"win rate {win_rate}% is below your {config.FILTER_MIN_WIN_RATE:.0f}% bar")
+        misses.append(f"{tier_label}-conviction win rate {win_rate}% is below your {config.FILTER_MIN_WIN_RATE:.0f}% bar")
     if not conv_ok:
         misses.append(f"conviction {signal.conviction}/10 is below your {config.FILTER_MIN_CONVICTION}/10 bar")
     return "FAIL", (" and ".join(misses) + ".").capitalize()
