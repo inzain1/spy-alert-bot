@@ -1,195 +1,195 @@
 {
   "schema_version": 2,
-  "generated_at": "2026-11-14T16:27:56+00:00",
+  "generated_at": "2026-11-21T17:06:36+00:00",
   "period": "60d",
   "interval": "5m",
-  "data_start": "2026-08-21 11:35:00-04:00",
-  "data_end": "2026-11-13 15:55:00-05:00",
+  "data_start": "2026-08-28 11:40:00-04:00",
+  "data_end": "2026-11-20 15:50:00-05:00",
   "target_stop_atr_mult": 1.0,
   "min_sample_for_display": 10,
   "overall": {
-    "n": 2420,
-    "decided": 2257,
-    "win_rate": 50.5
+    "n": 2400,
+    "decided": 2238,
+    "win_rate": 50.0
   },
   "by_signal": {
     "bounce_bearish": {
-      "n": 302,
-      "decided": 266,
-      "win_rate": 52.6,
-      "avg_mfe_atr": 0.86,
-      "avg_mae_atr": 0.8,
+      "n": 308,
+      "decided": 273,
+      "win_rate": 53.1,
+      "avg_mfe_atr": 0.87,
+      "avg_mae_atr": 0.83,
       "tiers": {
         "low": {
           "n": 143,
-          "decided": 138,
-          "win_rate": 55.1,
-          "avg_mfe_atr": 0.95,
-          "avg_mae_atr": 0.83
+          "decided": 136,
+          "win_rate": 57.4,
+          "avg_mfe_atr": 0.96,
+          "avg_mae_atr": 0.85
         },
         "medium": {
-          "n": 118,
-          "decided": 95,
-          "win_rate": 48.4,
-          "avg_mfe_atr": 0.75,
-          "avg_mae_atr": 0.76
+          "n": 120,
+          "decided": 101,
+          "win_rate": 48.5,
+          "avg_mfe_atr": 0.79,
+          "avg_mae_atr": 0.82
         },
         "high": {
-          "n": 41,
-          "decided": 33,
-          "win_rate": 54.5,
-          "avg_mfe_atr": 0.87,
-          "avg_mae_atr": 0.77
+          "n": 45,
+          "decided": 36,
+          "win_rate": 50.0,
+          "avg_mfe_atr": 0.81,
+          "avg_mae_atr": 0.81
         }
       }
     },
     "bounce_bullish": {
-      "n": 324,
-      "decided": 301,
-      "win_rate": 47.5,
-      "avg_mfe_atr": 0.79,
-      "avg_mae_atr": 0.89,
+      "n": 308,
+      "decided": 285,
+      "win_rate": 44.6,
+      "avg_mfe_atr": 0.78,
+      "avg_mae_atr": 0.91,
       "tiers": {
         "low": {
-          "n": 160,
-          "decided": 154,
-          "win_rate": 50.6,
-          "avg_mfe_atr": 0.84,
-          "avg_mae_atr": 0.85
+          "n": 162,
+          "decided": 153,
+          "win_rate": 45.1,
+          "avg_mfe_atr": 0.78,
+          "avg_mae_atr": 0.9
         },
         "medium": {
-          "n": 126,
-          "decided": 111,
-          "win_rate": 45.0,
-          "avg_mfe_atr": 0.74,
-          "avg_mae_atr": 0.89
+          "n": 110,
+          "decided": 98,
+          "win_rate": 45.9,
+          "avg_mfe_atr": 0.78,
+          "avg_mae_atr": 0.85
         },
         "high": {
-          "n": 38,
-          "decided": 36,
-          "win_rate": 41.7,
-          "avg_mfe_atr": 0.76,
-          "avg_mae_atr": 1.06
+          "n": 36,
+          "decided": 34,
+          "win_rate": 38.2,
+          "avg_mfe_atr": 0.74,
+          "avg_mae_atr": 1.15
         }
       }
     },
     "breakout_bearish": {
-      "n": 286,
-      "decided": 248,
-      "win_rate": 53.6,
+      "n": 283,
+      "decided": 244,
+      "win_rate": 54.5,
       "avg_mfe_atr": 0.87,
       "avg_mae_atr": 0.78,
       "tiers": {
         "low": {
-          "n": 127,
-          "decided": 119,
-          "win_rate": 51.3,
-          "avg_mfe_atr": 0.9,
-          "avg_mae_atr": 0.86
+          "n": 121,
+          "decided": 112,
+          "win_rate": 56.2,
+          "avg_mfe_atr": 0.94,
+          "avg_mae_atr": 0.79
         },
         "medium": {
-          "n": 112,
-          "decided": 90,
-          "win_rate": 54.4,
-          "avg_mfe_atr": 0.82,
-          "avg_mae_atr": 0.73
+          "n": 114,
+          "decided": 92,
+          "win_rate": 52.2,
+          "avg_mfe_atr": 0.79,
+          "avg_mae_atr": 0.79
         },
         "high": {
-          "n": 47,
-          "decided": 39,
-          "win_rate": 59.0,
-          "avg_mfe_atr": 0.91,
-          "avg_mae_atr": 0.71
+          "n": 48,
+          "decided": 40,
+          "win_rate": 55.0,
+          "avg_mfe_atr": 0.86,
+          "avg_mae_atr": 0.74
         }
       }
     },
     "breakout_bullish": {
-      "n": 293,
-      "decided": 269,
-      "win_rate": 48.3,
-      "avg_mfe_atr": 0.81,
-      "avg_mae_atr": 0.88,
+      "n": 286,
+      "decided": 262,
+      "win_rate": 46.6,
+      "avg_mfe_atr": 0.78,
+      "avg_mae_atr": 0.89,
       "tiers": {
         "low": {
-          "n": 145,
-          "decided": 139,
-          "win_rate": 51.8,
-          "avg_mfe_atr": 0.85,
-          "avg_mae_atr": 0.82
+          "n": 142,
+          "decided": 137,
+          "win_rate": 49.6,
+          "avg_mfe_atr": 0.84,
+          "avg_mae_atr": 0.85
         },
         "medium": {
-          "n": 110,
-          "decided": 94,
-          "win_rate": 43.6,
-          "avg_mfe_atr": 0.76,
-          "avg_mae_atr": 0.9
+          "n": 108,
+          "decided": 91,
+          "win_rate": 41.8,
+          "avg_mfe_atr": 0.72,
+          "avg_mae_atr": 0.87
         },
         "high": {
-          "n": 38,
-          "decided": 36,
-          "win_rate": 47.2,
-          "avg_mfe_atr": 0.79,
-          "avg_mae_atr": 1.03
+          "n": 36,
+          "decided": 34,
+          "win_rate": 47.1,
+          "avg_mfe_atr": 0.78,
+          "avg_mae_atr": 1.07
         }
       }
     },
     "trend_bearish": {
-      "n": 613,
-      "decided": 592,
-      "win_rate": 51.9,
+      "n": 655,
+      "decided": 634,
+      "win_rate": 52.2,
       "avg_mfe_atr": 0.89,
-      "avg_mae_atr": 0.83,
+      "avg_mae_atr": 0.86,
       "tiers": {
         "low": {
-          "n": 321,
-          "decided": 317,
-          "win_rate": 51.4,
-          "avg_mfe_atr": 0.89,
-          "avg_mae_atr": 0.86
+          "n": 311,
+          "decided": 308,
+          "win_rate": 52.9,
+          "avg_mfe_atr": 0.9,
+          "avg_mae_atr": 0.84
         },
         "medium": {
-          "n": 240,
-          "decided": 225,
-          "win_rate": 52.9,
-          "avg_mfe_atr": 0.88,
-          "avg_mae_atr": 0.8
+          "n": 278,
+          "decided": 262,
+          "win_rate": 52.3,
+          "avg_mfe_atr": 0.87,
+          "avg_mae_atr": 0.88
         },
         "high": {
-          "n": 52,
-          "decided": 50,
-          "win_rate": 50.0,
-          "avg_mfe_atr": 0.91,
-          "avg_mae_atr": 0.77
+          "n": 66,
+          "decided": 64,
+          "win_rate": 48.4,
+          "avg_mfe_atr": 0.9,
+          "avg_mae_atr": 0.85
         }
       }
     },
     "trend_bullish": {
-      "n": 602,
-      "decided": 581,
-      "win_rate": 49.4,
-      "avg_mfe_atr": 0.9,
-      "avg_mae_atr": 0.86,
+      "n": 560,
+      "decided": 540,
+      "win_rate": 48.1,
+      "avg_mfe_atr": 0.89,
+      "avg_mae_atr": 0.87,
       "tiers": {
         "low": {
-          "n": 309,
-          "decided": 302,
-          "win_rate": 45.7,
-          "avg_mfe_atr": 0.88,
-          "avg_mae_atr": 0.9
+          "n": 289,
+          "decided": 282,
+          "win_rate": 42.6,
+          "avg_mfe_atr": 0.86,
+          "avg_mae_atr": 0.95
         },
         "medium": {
-          "n": 229,
-          "decided": 216,
-          "win_rate": 54.6,
-          "avg_mfe_atr": 0.92,
-          "avg_mae_atr": 0.78
+          "n": 211,
+          "decided": 199,
+          "win_rate": 54.8,
+          "avg_mfe_atr": 0.91,
+          "avg_mae_atr": 0.76
         },
         "high": {
-          "n": 64,
-          "decided": 63,
-          "win_rate": 49.2,
-          "avg_mfe_atr": 0.89,
-          "avg_mae_atr": 0.92
+          "n": 60,
+          "decided": 59,
+          "win_rate": 52.5,
+          "avg_mfe_atr": 0.92,
+          "avg_mae_atr": 0.86
         }
       }
     }
