@@ -242,8 +242,9 @@ def test_c_no_repeats_cap_and_cooldown(bars, vix, mode):
         assert ((gap.isna()) | (gap >= config.COOLDOWN_MINUTES) | (g.kind == "od_failure")).all(), g
 
 
-def test_c_two_jobs_same_day_do_not_repeat(bars, vix):
+def test_c_two_jobs_same_day_do_not_repeat(bars, vix, monkeypatch):
     """A manual run plus the scheduled one, or both run models on one day: state is shared."""
+    monkeypatch.setattr(config, "ROUND_STEP", 2.5)   # scenario written for $2.50 levels (2 alerts that day)
     feed = make_feed(bars, vix)
     with Simulator(main, feed) as sim:
         sim.run_day(T("2026-11-23 09:45"), latency_sec=2)
