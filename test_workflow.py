@@ -112,7 +112,8 @@ def test_loop_workflow_structure():
         if i > gate and s.get("name") not in ("Start the next run",):
             assert "steps.gate.outputs.run == 'true'" in s.get("if", ""), names[i]
     loop = steps[ids.index("loop")]["run"]
-    assert "python main.py" in loop and "gate.py --next-check" in loop and "chain=true" in loop
+    assert "python realtime.py" in loop and "realtime.py --next-check" in loop and "chain=true" in loop
+    assert "secrets.APCA_API_KEY_ID" in str(steps[ids.index("loop")].get("env"))
     assert '"none"' in loop and "error" in loop          # idles when nothing is left; fails open on gate errors
     restore = names.index("Restore bot state")
     save = names.index("Save bot state")

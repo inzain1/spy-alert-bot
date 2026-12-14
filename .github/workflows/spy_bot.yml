@@ -1,13 +1,12 @@
 name: SPY alert bot
 
-# LOOP mode (default). GitHub's own schedule fires too rarely on this repo for
-# short intervals, so one run stays alive for up to ~5h40m and checks right
-# after each 5-minute bar closes, then starts the next run before it ends:
-#   - checks at 20 s and 50 s after every bar close from 10:00 to 15:30 ET
-#     (gate.py --next-check; Yahoo's 5-minute data runs ~20 s behind, a bar
-#     still missing at +20 s is decided at +50 s; a decided bar is never
-#     re-decided), each check = `python main.py` (main.run_once, the same code
-#     the replay benchmark runs);
+# REAL-TIME mode (default). GitHub's own schedule fires too rarely on this repo,
+# so one run stays alive for up to ~5h40m and checks right after each 1-minute
+# bar closes, then starts the next run before it ends:
+#   - one check 8 s after every 1-minute bar from 9:31 to the close (ET)
+#     (realtime.py --next-check), each check = `python realtime.py`: Alpaca's
+#     free real-time IEX bars, triggers in rt_signals.py (the same code the
+#     backtest rt_research.py runs), new alerts posted to Discord;
 #   - when no check can alert any more today (after 15:30, a half day's 13:00
 #     close, holidays, weekends) the run idles, re-asking gate.py every 30 min;
 #   - when the ~5h40m limit is reached, it saves state and ALWAYS starts the next
@@ -38,7 +37,9 @@ permissions:
 
 env:
   STATE_FILE: .bot_state/state.json
-  LOG_FILE: .bot_state/alerts_log.csv
+  RT_STATE_FILE: .bot_state/rt_state.json
+  RT_LOG_FILE: .bot_state/rt_alerts_log.csv
+  LOG_FILE: .bot_state/rt_alerts_log.csv
   RUN_MINUTES: "340"
 
 jobs:
@@ -99,16 +100,18 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         run: pip install -r requirements.txt
 
-      - name: Check after every 5-minute bar (up to ~5h40m)
+      - name: Check after every 1-minute bar (up to ~5h40m)
         id: loop
         if: steps.gate.outputs.run == 'true'
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
+          APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
         run: |
           end=$(( $(date +%s) + RUN_MINUTES * 60 ))
           chain=false
           while :; do
-            next=$(python3 gate.py --next-check || echo error)
+            next=$(python3 realtime.py --next-check || echo error)
             if [ "$next" = "none" ]; then
               # Nothing left today: re-ask the gate every 30 min (a new ET day brings new
               # checks), and hand over to the next run when this run's time is up.
@@ -119,8 +122,8 @@ jobs:
               fi
               sleep 1800; continue
             fi
-            if [ "$next" = "error" ]; then   # fail open: plain 5-minute grid, bar close + 20 s (main.py still guards closed markets)
-              next=$(( ($(date +%s) / 300 + 1) * 300 + 20 ))
+            if [ "$next" = "error" ]; then   # fail open: plain 1-minute grid (realtime.py still skips closed markets)
+              next=$(( ($(date +%s) / 60 + 1) * 60 + 8 ))
             fi
             if [ "$next" -ge "$end" ]; then
               # Always chain: the chain runs around the clock (free on a public repo), so it
@@ -131,7 +134,7 @@ jobs:
             fi
             now=$(date +%s)
             if [ "$next" -gt "$now" ]; then sleep $(( next - now )); fi
-            python main.py || echo "[loop] check failed, continuing"
+            python realtime.py || echo "[loop] check failed, continuing"
           done
           echo "chain=$chain" >> "$GITHUB_OUTPUT"
 

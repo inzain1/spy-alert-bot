@@ -1,5 +1,36 @@
 # SPY Alert Bot
 
+## Real-time mode (live since December 2026)
+
+The bot now checks SPY after **every 1-minute bar** from 9:31 to the close and posts to
+Discord the moment a bullish or bearish trigger fires, the way chart-alert tools do:
+
+| Trigger | Fires when a 1-minute bar closes... | 2025-26 hit rate |
+|---|---|---|
+| Opening range breakout / breakdown | above the first 15 minutes' high / below their low | 55% / 50% |
+| Broke above yesterday's high / below yesterday's low | through yesterday's high / low | 46% / 55% |
+| Reclaimed VWAP / Lost VWAP | back across VWAP after 15+ minutes on the other side | 45% / 42% |
+| Volume surge | with 3x the last 20 minutes' volume and a strong bar | 53% |
+| Fast move | after SPY moved 0.3%+ in 5 minutes | 53% |
+
+Hit rate = how often SPY then moved +0.2% in the alert's direction before 0.2% the other
+way (a coin flip is 50%), on Alpaca SPY 1-minute bars (2025 used to design, 2026 untouched
+until one final test). About **3.6 alerts a day**, on every trading day; overall 51.5%.
+Each alert shows its own number. It describes a move as it happens; it does not predict it.
+
+- Code: `rt_signals.py` (triggers, shared by live and backtest), `realtime.py` (live),
+  `rt_research.py` (backtest), `test_realtime.py`. Limits: at most 10 alerts a day, 10
+  minutes between alerts in the same direction.
+- Data: Alpaca's **free** plan. Today's bars come from the real-time IEX feed (one
+  exchange; prices can differ slightly from the full market); yesterday's high/low from
+  the full-market daily bar. Full real-time market data is Alpaca's $99/month plan.
+- Needs three repo secrets: `DISCORD_WEBHOOK_URL`, `APCA_API_KEY_ID`, `APCA_API_SECRET_KEY`.
+  Without the Alpaca ones the bot posts one warning a day and sends no alerts.
+
+The rest of this README describes the earlier 5-minute version (still in the repo).
+
+---
+
 A free bot that posts a few "SPY is moving" notes per day to Discord, for 0DTE options
 traders. It runs on GitHub Actions and reads free Yahoo Finance data. It does not place
 trades and does not read option chains. Each alert says which way SPY is moving, how far

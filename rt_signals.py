@@ -1,0 +1,78 @@
+"""Real-time SPY triggers on 1-minute bars: the same code runs live (realtime.py) and in the
+backtest (rt_research.py).
+
+A trigger fires when a 1-minute bar closes, the way chart-alert tools do it: an opening
+range break, a break of yesterday's high/low, a VWAP reclaim/loss, a volume surge or a
+fast 5-minute move. These describe a move as it happens. Tested on Alpaca SPY 1-minute
+bars (2025 design, 2026 untouched test): about 3.6 alerts a day, and the move continued
++0.2% before reversing -0.2% about 51-52% of the time (a coin flip is 50%).
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+DEFAULT = dict(or_min=15, buf=0.0005, last_min=380, vwap_min_start=30, vwap_hold=15,
+               vol_x=3.0, vol_body=0.0008, burst=0.003, cap=10, cooldown=10)
+
+
+def triggers(g: pd.DataFrame, prev: pd.Series | None, p: dict) -> list[tuple[int, int, str]]:
+    """List of (bar index i, direction +1/-1, kind) for one session. Bar i closes -> alert."""
+    o, h, l, c, v = (g[k].to_numpy() for k in "ohlcv")
+    n = len(g)
+    tp = (h + l + c) / 3
+    vwap = np.cumsum(tp * v) / np.maximum(np.cumsum(v), 1)
+    out = []
+    fired = set()
+    orn = p["or_min"]
+    orh, orl = h[:orn].max(), l[:orn].min()
+    buf = p["buf"]
+    for i in range(1, n):
+        mins = i  # minutes since 9:30
+        if mins > p["last_min"]:
+            break
+        # opening range break
+        if i >= orn:
+            if c[i] > orh * (1 + buf) and "orb+" not in fired:
+                out.append((i, 1, "Opening range breakout")); fired.add("orb+")
+            if c[i] < orl * (1 - buf) and "orb-" not in fired:
+                out.append((i, -1, "Opening range breakdown")); fired.add("orb-")
+        # prior-day high / low
+        if prev is not None:
+            if c[i] > prev["h"] * (1 + buf) and c[i - 1] <= prev["h"] * (1 + buf) and "pdh" not in fired:
+                out.append((i, 1, "Broke above yesterday's high")); fired.add("pdh")
+            if c[i] < prev["l"] * (1 - buf) and c[i - 1] >= prev["l"] * (1 - buf) and "pdl" not in fired:
+                out.append((i, -1, "Broke below yesterday's low")); fired.add("pdl")
+        # VWAP reclaim / loss after being on the other side for a while
+        if i >= p["vwap_min_start"]:
+            side = np.sign(c[i - p["vwap_hold"]:i] - vwap[i - p["vwap_hold"]:i])
+            if (side < 0).all() and c[i] > vwap[i] * (1 + buf):
+                out.append((i, 1, "Reclaimed VWAP"))
+            if (side > 0).all() and c[i] < vwap[i] * (1 - buf):
+                out.append((i, -1, "Lost VWAP"))
+        # volume surge with a strong bar
+        if i >= 20:
+            av = v[i - 20:i].mean()
+            body = (c[i] - o[i]) / o[i]
+            if v[i] >= p["vol_x"] * av and abs(body) >= p["vol_body"]:
+                out.append((i, int(np.sign(body)), "Volume surge"))
+        # 5-minute momentum burst
+        if i >= 5:
+            r5 = c[i] / c[i - 5] - 1
+            r5p = c[i - 1] / c[i - 6] - 1 if i >= 6 else 0
+            if abs(r5) >= p["burst"] and abs(r5p) < p["burst"]:
+                out.append((i, int(np.sign(r5)), "Fast move"))
+    return out
+
+
+def combine(tr, p):
+    """Cooldown per direction and a daily cap; earliest first."""
+    tr = sorted(tr)
+    keep, last = [], {}
+    for i, d, k in tr:
+        if len(keep) >= p["cap"]:
+            break
+        if d in last and i - last[d] < p["cooldown"]:
+            continue
+        keep.append((i, d, k)); last[d] = i
+    return keep

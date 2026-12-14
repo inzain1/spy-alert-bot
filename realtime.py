@@ -1,0 +1,261 @@
+"""
+Real-time SPY alerts: checks every 1-minute bar during the session (9:30-16:00 ET) and
+posts to Discord the moment a bullish or bearish trigger fires (rt_signals.py, the same
+code the backtest rt_research.py runs).
+
+    python realtime.py              one check: fetch today's bars, post any new alert
+    python realtime.py --next-check print the Unix time of the next check, or "none"
+
+Data: Alpaca's free market data. Today's 1-minute bars come from the free real-time IEX
+feed (one exchange, so prices can differ slightly from the full market); yesterday's
+high/low comes from the full-market (SIP) daily bar, which is free once 15 minutes old.
+Needs repo secrets APCA_API_KEY_ID, APCA_API_SECRET_KEY and DISCORD_WEBHOOK_URL.
+"""
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import json
+import os
+import sys
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import market_calendar
+
+ET = ZoneInfo("America/New_York")
+SYMBOL = os.environ.get("SYMBOL", "SPY")
+DATA_URL = "https://data.alpaca.markets/v2/stocks/{sym}/bars"
+STATE_FILE = Path(os.environ.get("RT_STATE_FILE", ".bot_state/rt_state.json"))
+LOG_FILE = Path(os.environ.get("RT_LOG_FILE", ".bot_state/rt_alerts_log.csv"))
+CHECK_DELAY_SEC = 8          # check this long after each minute closes (bar is final by then)
+STALE_BARS = 3               # never post a trigger older than this many bars (missed checks)
+
+# 2025-26 backtest on Alpaca SPY 1-minute bars (rt_research.py): alerts per trigger, and how
+# often price then moved +0.2% in the alert's direction before -0.2% (a coin flip is 50%).
+HISTORY = {
+    "Opening range breakout": (275, 55),
+    "Opening range breakdown": (261, 50),
+    "Broke above yesterday's high": (189, 46),
+    "Broke below yesterday's low": (139, 55),
+    "Reclaimed VWAP": (40, 45),
+    "Lost VWAP": (46, 42),
+    "Volume surge": (351, 53),
+    "Fast move": (447, 53),
+}
+
+
+# ----------------------------------------------------------------------------- schedule
+def check_times(day: dt.date) -> list[dt.datetime]:
+    """One check per closed 1-minute bar, 9:31 .. close (ET), CHECK_DELAY_SEC after it closes."""
+    if not market_calendar.is_trading_day(day):
+        return []
+    close = market_calendar.EARLY_CLOSE_TIME if market_calendar.is_early_close(day) else market_calendar.CLOSE_TIME
+    t = dt.datetime.combine(day, dt.time(9, 31), tzinfo=ET)
+    end = dt.datetime.combine(day, close, tzinfo=ET)
+    out = []
+    while t <= end:
+        out.append(t + dt.timedelta(seconds=CHECK_DELAY_SEC))
+        t += dt.timedelta(minutes=1)
+    return out
+
+
+def next_check(now: dt.datetime) -> dt.datetime | None:
+    now = now.astimezone(ET)
+    for t in check_times(now.date()):
+        if t > now:
+            return t
+    return None
+
+
+# ----------------------------------------------------------------------------- data
+def _headers() -> dict:
+    return {"APCA-API-KEY-ID": os.environ.get("APCA_API_KEY_ID", ""),
+            "APCA-API-SECRET-KEY": os.environ.get("APCA_API_SECRET_KEY", "")}
+
+
+def _get_bars(params: dict) -> list[dict]:
+    import requests
+    rows, params = [], dict(params, limit=10000, adjustment="raw", sort="asc")
+    while True:
+        r = requests.get(DATA_URL.format(sym=SYMBOL), headers=_headers(), params=params, timeout=20)
+        r.raise_for_status()
+        j = r.json()
+        rows += j.get("bars") or []
+        if not j.get("next_page_token"):
+            return rows
+        params["page_token"] = j["next_page_token"]
+
+
+def fetch_today(day: dt.date):
+    """Today's regular-session 1-minute bars (IEX), on a full minute grid from 9:30."""
+    import pandas as pd
+    start = dt.datetime.combine(day, dt.time(9, 30), tzinfo=ET)
+    rows = _get_bars({"timeframe": "1Min", "start": start.isoformat(), "feed": "iex"})
+    if not rows:
+        return None
+    df = pd.DataFrame(rows)
+    df["t"] = pd.to_datetime(df.t, utc=True).dt.tz_convert(ET)
+    df = df.drop_duplicates("t").set_index("t").sort_index()[["o", "h", "l", "c", "v"]]
+    df = df[(df.index >= start) & (df.index < dt.datetime.combine(day, dt.time(16, 0), tzinfo=ET))]
+    if df.empty:
+        return None
+    # IEX can have minutes with no trade: fill them flat at the last close with zero volume,
+    # so bar i is always "i minutes after 9:30" as in the backtest.
+    grid = pd.date_range(start, df.index[-1], freq="1min")
+    df = df.reindex(grid)
+    df["c"] = df["c"].ffill()
+    for k in ("o", "h", "l"):
+        df[k] = df[k].fillna(df["c"])
+    df["v"] = df["v"].fillna(0)
+    return df.dropna()
+
+
+def fetch_prev_day(day: dt.date) -> dict | None:
+    """Yesterday's full-market (SIP) high and low."""
+    prev = market_calendar.previous_trading_day(day)
+    rows = _get_bars({"timeframe": "1Day", "feed": "sip",
+                      "start": prev.isoformat(), "end": (prev + dt.timedelta(days=1)).isoformat()})
+    for b in rows:
+        if b["t"][:10] == prev.isoformat():
+            return {"h": float(b["h"]), "l": float(b["l"]), "date": prev.isoformat()}
+    return None
+
+
+# ----------------------------------------------------------------------------- state / log
+def load_state(day: dt.date) -> dict:
+    try:
+        s = json.loads(STATE_FILE.read_text())
+    except (OSError, ValueError):
+        s = {}
+    if s.get("day") != day.isoformat():
+        s = {"day": day.isoformat(), "sent": [], "prev": None, "warned": False}
+    return s
+
+
+def save_state(s: dict) -> None:
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(s))
+    os.replace(tmp, STATE_FILE)
+
+
+def log_alert(row: dict) -> None:
+    LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    new = not LOG_FILE.exists()
+    with LOG_FILE.open("a", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(row))
+        if new:
+            w.writeheader()
+        w.writerow(row)
+
+
+# ----------------------------------------------------------------------------- message
+def describe(kind: str, g, i: int, prev: dict | None, p: dict) -> str:
+    import numpy as np
+    c = g["c"].to_numpy()
+    if kind.startswith("Opening range"):
+        hi, lo = g["h"].iloc[:p["or_min"]].max(), g["l"].iloc[:p["or_min"]].min()
+        lvl = hi if "breakout" in kind else lo
+        side = "above" if "breakout" in kind else "below"
+        return f"Closed {side} the first {p['or_min']} minutes' {'high' if side == 'above' else 'low'} ({lvl:.2f})."
+    if kind.startswith("Broke") and prev:
+        return (f"Closed above yesterday's high ({prev['h']:.2f})." if "above" in kind
+                else f"Closed below yesterday's low ({prev['l']:.2f}).")
+    if "VWAP" in kind:
+        tp = (g["h"] + g["l"] + g["c"]) / 3
+        vw = float((tp * g["v"]).iloc[:i + 1].sum() / max(g["v"].iloc[:i + 1].sum(), 1))
+        return (f"Back above VWAP ({vw:.2f}) after {p['vwap_hold']}+ minutes below it." if "Reclaimed" in kind
+                else f"Dropped below VWAP ({vw:.2f}) after {p['vwap_hold']}+ minutes above it.")
+    if kind == "Volume surge":
+        v = g["v"].to_numpy()
+        ratio = v[i] / max(v[i - 20:i].mean(), 1)
+        ch = (c[i] / g["o"].iat[i] - 1) * 100
+        return f"1-minute volume {ratio:.1f}x the last 20 minutes' average, price {ch:+.2f}% in that minute."
+    if kind == "Fast move":
+        return f"SPY moved {(c[i] / c[i - 5] - 1) * 100:+.2f}% in the last 5 minutes."
+    return kind
+
+
+def build_embed(kind: str, d: int, g, i: int, prev, p) -> dict:
+    bull = d > 0
+    t = g.index[i] + dt.timedelta(minutes=1)        # the bar's close time
+    price = float(g["c"].iat[i])
+    day_ch = (price / float(g["o"].iat[0]) - 1) * 100
+    n, rate = HISTORY.get(kind, (0, 50))
+    return {
+        "title": f"{'🟢 Bullish' if bull else '🔴 Bearish'} | {kind} | {SYMBOL} {price:.2f}",
+        "color": 0x2ECC71 if bull else 0xE74C3C,
+        "fields": [
+            {"name": "What happened", "value": describe(kind, g, i, prev, p), "inline": False},
+            {"name": "Time (ET)", "value": t.strftime("%H:%M"), "inline": True},
+            {"name": "From today's open", "value": f"{day_ch:+.2f}%", "inline": True},
+            {"name": "Track record (2025-26 backtest)",
+             "value": f"After this trigger, SPY moved +0.2% {'up' if bull else 'down'} before 0.2% the other way "
+                      f"**{rate}%** of the time ({n} alerts). A coin flip is 50%.", "inline": False},
+        ],
+        "footer": {"text": "Real-time IEX data (one exchange). Describes a move as it happens; "
+                           "it does not predict it. Not financial advice."},
+    }
+
+
+def post(payload: dict) -> bool:
+    import requests
+    url = os.environ.get("DISCORD_WEBHOOK_URL", "")
+    if not url:
+        print("[rt] DISCORD_WEBHOOK_URL not set -- printing instead:", json.dumps(payload)[:300])
+        return False
+    r = requests.post(url, json=payload, timeout=10)
+    return 200 <= r.status_code < 300
+
+
+# ----------------------------------------------------------------------------- one check
+def run_once(now: dt.datetime | None = None) -> int:
+    import rt_signals
+    now = (now or dt.datetime.now(dt.timezone.utc)).astimezone(ET)
+    day = now.date()
+    if not market_calendar.is_trading_day(day):
+        print("[rt] market closed today"); return 0
+    s = load_state(day)
+    if not (os.environ.get("APCA_API_KEY_ID") and os.environ.get("APCA_API_SECRET_KEY")):
+        print("::error::APCA_API_KEY_ID / APCA_API_SECRET_KEY repo secrets are missing")
+        if not s["warned"]:
+            s["warned"] = True; save_state(s)
+            post({"content": "⚠️ SPY bot: the Alpaca key is missing from the GitHub repo secrets, "
+                             "so real-time alerts are off today."})
+        return 0
+    g = fetch_today(day)
+    if g is None:
+        print("[rt] no bars yet"); return 0
+    g = g[g.index + dt.timedelta(minutes=1) <= now]          # closed bars only
+    if len(g) < 2:
+        return 0
+    if s["prev"] is None:
+        s["prev"] = fetch_prev_day(day); save_state(s)
+    p = rt_signals.DEFAULT
+    last = len(g) - 1
+    sent = 0
+    for i, d, kind in rt_signals.combine(rt_signals.triggers(g, s["prev"], p), p):
+        key = f"{i}|{d}|{kind}"
+        if key in s["sent"]:
+            continue
+        s["sent"].append(key); save_state(s)                 # recorded BEFORE posting: never sent twice
+        if last - i > STALE_BARS:
+            print(f"[rt] skipped stale {kind} at bar {i} (now bar {last})")
+            continue
+        ok = post({"embeds": [build_embed(kind, d, g, i, s["prev"], p)]})
+        price = float(g["c"].iat[i])
+        log_alert({"time_et": (g.index[i] + dt.timedelta(minutes=1)).isoformat(), "kind": kind,
+                   "direction": "bullish" if d > 0 else "bearish", "price": f"{price:.2f}",
+                   "discord_ok": ok})
+        print(f"[rt] sent {kind} {'bullish' if d > 0 else 'bearish'} @ {price:.2f} (discord_ok={ok})")
+        sent += 1
+    return sent
+
+
+if __name__ == "__main__":
+    if "--next-check" in sys.argv:
+        t = next_check(dt.datetime.now(dt.timezone.utc))
+        print("none" if t is None else int(t.timestamp()))
+    else:
+        run_once()
