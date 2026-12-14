@@ -109,6 +109,26 @@ jobs:
           APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
         run: |
           end=$(( $(date +%s) + RUN_MINUTES * 60 ))
+          # Publish each new alert to alerts_log.csv on the branch right away, so the
+          # dashboard page (docs/index.html) shows it within minutes, not at the run's end.
+          git config user.name "spy-alert-bot" || true
+          git config user.email "actions@users.noreply.github.com" || true
+          publish() {
+            [ -s "$RT_LOG_FILE" ] || return 0
+            [ -f alerts_log.csv ] || head -n 1 "$RT_LOG_FILE" > alerts_log.csv
+            tail -n +2 "$RT_LOG_FILE" | while IFS= read -r line; do
+              grep -qxF -- "$line" alerts_log.csv || printf '%s\n' "$line" >> alerts_log.csv
+            done
+            git add -f alerts_log.csv
+            git diff --cached --quiet && return 0
+            git commit -q -m "Update alert log [skip ci]"
+            for attempt in 1 2 3; do
+              git push -q origin "HEAD:${{ github.ref_name }}" && return 0
+              git pull -q --rebase origin "${{ github.ref_name }}" || true
+            done
+            echo "[loop] could not push the alert log (will retry after the next alert)"
+          }
+          published=$(wc -l < "$RT_LOG_FILE" 2>/dev/null || echo 0)
           chain=false
           while :; do
             next=$(python3 realtime.py --next-check || echo error)
@@ -135,6 +155,8 @@ jobs:
             now=$(date +%s)
             if [ "$next" -gt "$now" ]; then sleep $(( next - now )); fi
             python realtime.py || echo "[loop] check failed, continuing"
+            n=$(wc -l < "$RT_LOG_FILE" 2>/dev/null || echo 0)
+            if [ "$n" != "$published" ]; then publish || true; published=$n; fi
           done
           echo "chain=$chain" >> "$GITHUB_OUTPUT"
 

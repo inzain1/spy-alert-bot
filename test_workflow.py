@@ -123,7 +123,9 @@ def test_loop_workflow_structure():
     assert "always()" in steps[save]["if"] and "always()" in steps[commit]["if"]
     assert steps[chain]["if"] == "always() && steps.loop.outputs.chain == 'true'"
     assert "gh workflow run spy_bot.yml" in steps[chain]["run"]
-    assert sum("git commit" in (s.get("run") or "") for s in steps) == 1          # log committed at most once a run
+    # the loop publishes each new alert at once (for the dashboard); the end-of-run step catches the rest
+    assert sum("git commit" in (s.get("run") or "") for s in steps) == 2
+    assert "publish" in loop and '"[skip ci]"' not in loop and "Update alert log [skip ci]" in loop
     assert int(d["env"]["RUN_MINUTES"]) * 60 + 15 * 60 <= d["jobs"]["check"]["timeout-minutes"] * 60
 
 
