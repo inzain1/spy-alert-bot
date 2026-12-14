@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SPY Alerts</title>
+<style>
+  :root {
+    --bg: #0b0e13; --panel: #131820; --line: #222a35; --text: #e6e9ee; --muted: #8a94a3;
+    --bull: #2ecc71; --bear: #e74c3c; --bull-bg: rgba(46,204,113,.12); --bear-bg: rgba(231,76,60,.12);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 20px 16px 40px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: .2px; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .chart { height: 520px; margin: 16px 0 20px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); }
+  .chart .tradingview-widget-container, .chart .tradingview-widget-container__widget { height: 100%; width: 100%; }
+  .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .stat .k { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .6px; }
+  .stat .v { font-size: 26px; font-weight: 650; margin-top: 2px; }
+  .stat.bull .v { color: var(--bull); } .stat.bear .v { color: var(--bear); }
+  h2 { font-size: 15px; margin: 22px 0 8px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .6px; }
+  .list { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .row { display: grid; grid-template-columns: 130px 96px 1fr 90px; gap: 12px; align-items: center;
+         padding: 11px 14px; border-top: 1px solid var(--line); }
+  .row:first-child { border-top: 0; }
+  .time { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .time b { color: var(--text); font-weight: 600; }
+  .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 650; text-align: center; }
+  .badge.bull { color: var(--bull); background: var(--bull-bg); }
+  .badge.bear { color: var(--bear); background: var(--bear-bg); }
+  .price { text-align: right; font-variant-numeric: tabular-nums; }
+  .empty { padding: 18px 14px; color: var(--muted); }
+  footer { margin-top: 26px; color: var(--muted); font-size: 12.5px; }
+  @media (max-width: 640px) {
+    .chart { height: 380px; }
+    .row { grid-template-columns: 1fr auto; }
+    .row .kind { grid-column: 1 / -1; order: 3; }
+    .price { text-align: left; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>SPY Alerts</h1>
+    <div class="sub" id="updated">Loading alerts...</div>
+  </header>
+
+  <div class="chart">
+    <div class="tradingview-widget-container">
+      <div class="tradingview-widget-container__widget"></div>
+      <script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>
+      {
+        "autosize": true,
+        "symbol": "AMEX:SPY",
+        "interval": "1",
+        "timezone": "America/New_York",
+        "theme": "dark",
+        "style": "1",
+        "locale": "en",
+        "allow_symbol_change": false,
+        "hide_side_toolbar": true,
+        "studies": ["STD;VWAP"],
+        "support_host": "https://www.tradingview.com"
+      }
+      </script>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="k">Alerts today</div><div class="v" id="n-today">-</div></div>
+    <div class="stat bull"><div class="k">Bullish today</div><div class="v" id="n-bull">-</div></div>
+    <div class="stat bear"><div class="k">Bearish today</div><div class="v" id="n-bear">-</div></div>
+  </div>
+
+  <h2>Today</h2>
+  <div class="list" id="today"></div>
+
+  <h2>Earlier</h2>
+  <div class="list" id="earlier"></div>
+
+  <footer>
+    Alerts come from the bot's log in the public repo
+    <a href="https://github.com/inzain1/spy-alert-bot" style="color:var(--muted)">inzain1/spy-alert-bot</a>
+    and refresh every minute (GitHub can take a few minutes to show a new one).
+    Alerts describe moves as they happen; they do not predict them. Not financial advice.
+  </footer>
+</div>
+
+<script>
+const LOG_URL = "https://raw.githubusercontent.com/inzain1/spy-alert-bot/main/alerts_log.csv";
+const EARLIER_MAX = 100;
+
+function nyDate(d) {            // YYYY-MM-DD in New York time
+  return d.toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+}
+function nyTime(d) {
+  return d.toLocaleTimeString("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit" });
+}
+function parseCsv(text) {
+  const lines = text.trim().split(/\r?\n/);
+  if (lines.length < 2) return [];
+  const head = lines[0].split(",");
+  return lines.slice(1).map(l => {
+    const cells = l.split(","), o = {};
+    head.forEach((h, i) => o[h] = cells[i]);
+    o.when = new Date(o.time_et);
+    return o;
+  }).filter(o => !isNaN(o.when)).sort((a, b) => b.when - a.when);
+}
+function row(a, showDate) {
+  const bull = a.direction === "bullish";
+  const d = document.createElement("div");
+  d.className = "row";
+  d.innerHTML =
+    `<div class="time">${showDate ? nyDate(a.when) + " " : ""}<b>${nyTime(a.when)}</b> ET</div>` +
+    `<div><span class="badge ${bull ? "bull" : "bear"}">${bull ? "Bullish" : "Bearish"}</span></div>` +
+    `<div class="kind"></div>` +
+    `<div class="price">${Number(a.price).toFixed(2)}</div>`;
+  d.querySelector(".kind").textContent = a.kind;
+  return d;
+}
+function fill(el, items, showDate, emptyText) {
+  el.replaceChildren(...(items.length ? items.map(a => row(a, showDate)) : [
+    Object.assign(document.createElement("div"), { className: "empty", textContent: emptyText })]));
+}
+async function load() {
+  let alerts = [];
+  try {
+    const r = await fetch(LOG_URL + "?t=" + Date.now(), { cache: "no-store" });
+    if (r.ok) alerts = parseCsv(await r.text());
+  } catch (e) { /* offline: keep showing the empty state */ }
+  const today = nyDate(new Date());
+  const t = alerts.filter(a => nyDate(a.when) === today);
+  const earlier = alerts.filter(a => nyDate(a.when) !== today).slice(0, EARLIER_MAX);
+  document.getElementById("n-today").textContent = t.length;
+  document.getElementById("n-bull").textContent = t.filter(a => a.direction === "bullish").length;
+  document.getElementById("n-bear").textContent = t.filter(a => a.direction === "bearish").length;
+  const none = "No alerts yet. Alerts appear here after the bot posts them to Discord.";
+  fill(document.getElementById("today"), t, false, alerts.length ? "No alerts yet today." : none);
+  fill(document.getElementById("earlier"), earlier, true, alerts.length ? "None." : none);
+  document.getElementById("updated").textContent =
+    "Checked " + new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) + " (your time)";
+}
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

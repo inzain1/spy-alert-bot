@@ -224,7 +224,16 @@ def run_once(now: dt.datetime | None = None) -> int:
             post({"content": "⚠️ SPY bot: the Alpaca key is missing from the GitHub repo secrets, "
                              "so real-time alerts are off today."})
         return 0
-    g = fetch_today(day)
+    try:
+        g = fetch_today(day)
+    except Exception as e:                                   # noqa: BLE001 - reported, never fatal
+        code = getattr(getattr(e, "response", None), "status_code", None)
+        print(f"::error::Alpaca request failed: {e}")
+        if code in (401, 403) and not s.get("warned_auth"):
+            s["warned_auth"] = True; save_state(s)
+            post({"content": "⚠️ SPY bot: Alpaca rejected the API key (check the APCA_API_KEY_ID / "
+                             "APCA_API_SECRET_KEY repo secrets), so real-time alerts are off today."})
+        return 0
     if g is None:
         print("[rt] no bars yet"); return 0
     g = g[g.index + dt.timedelta(minutes=1) <= now]          # closed bars only
