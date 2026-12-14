@@ -125,7 +125,7 @@ def test_loop_workflow_structure():
     assert "gh workflow run spy_bot.yml" in steps[chain]["run"]
     # the loop publishes each new alert at once (for the dashboard); the end-of-run step catches the rest
     assert sum("git commit" in (s.get("run") or "") for s in steps) == 2
-    assert "publish" in loop and '"[skip ci]"' not in loop and "Update alert log [skip ci]" in loop
+    assert "publish" in loop and "docs/alerts_log.csv" in loop and "[skip ci]" not in loop   # Pages must rebuild
     assert int(d["env"]["RUN_MINUTES"]) * 60 + 15 * 60 <= d["jobs"]["check"]["timeout-minutes"] * 60
 
 
@@ -273,7 +273,7 @@ def test_daily_log_commit_step(tmp_path, workflow):
     assert p3.returncode == 0 and "No new alerts" in p3.stdout, p3.stdout + p3.stderr
     pushed = subprocess.run([git, "--git-dir", str(origin), "log", "--format=%s", "main"],
                             env=env, capture_output=True, text=True).stdout.splitlines()
-    assert pushed.count("Update alert log [skip ci]") == 2, pushed
+    assert sum(m.startswith("Update alert log") for m in pushed) == 2, pushed
     content = subprocess.run([git, "--git-dir", str(origin), "show", "main:alerts_log.csv"],
                              env=env, capture_output=True, text=True).stdout.splitlines()
     assert content == ["sent_at,kind", "2026-12-08T10:00:04,opening_drive", "2026-12-08T12:45:04,od_failure"]

@@ -87,13 +87,16 @@
   <footer>
     Alerts come from the bot's log in the public repo
     <a href="https://github.com/inzain1/spy-alert-bot" style="color:var(--muted)">inzain1/spy-alert-bot</a>
-    and refresh every minute (GitHub can take a few minutes to show a new one).
+    and refresh every 20 seconds (a new alert shows up here about a minute after Discord).
     Alerts describe moves as they happen; they do not predict them. Not financial advice.
   </footer>
 </div>
 
 <script>
-const LOG_URL = "https://raw.githubusercontent.com/inzain1/spy-alert-bot/main/alerts_log.csv";
+// The bot copies its alert log next to this page (docs/alerts_log.csv) after every alert;
+// GitHub Pages serves a new copy as soon as it has rebuilt (about a minute), with no rate limit.
+const LOG_URL = "alerts_log.csv";
+const REFRESH_MS = 20000;
 const EARLIER_MAX = 100;
 
 function nyDate(d) {            // YYYY-MM-DD in New York time
@@ -148,7 +151,7 @@ async function load() {
     "Checked " + new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) + " (your time)";
 }
 load();
-setInterval(load, 60000);
+setInterval(load, REFRESH_MS);
 </script>
 </body>
 </html>
