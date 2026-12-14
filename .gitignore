@@ -1,3 +1,10 @@
 __pycache__/
 *.pyc
 .env
+.venv/
+.long-horizon/**/cache/
+.long-horizon/**/data/
+
+# replay harness: code exports, bot work dirs, frozen bar snapshots
+.replay_cache/
+.pytest_cache/

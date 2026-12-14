@@ -1,26 +1,45 @@
 name: SPY alert bot
 
-# How this keeps running every 5 minutes:
-# GitHub's own timer (schedule) is unreliable for short intervals, so each run
-# stays alive for ~5h40m, runs one check every 5 minutes (main.py itself skips
-# outside 9:30-16:00 ET), then starts the next run of this workflow before it ends.
-# The schedule below is only a backup kick to restart the chain (e.g. on Monday
-# after the weekend, or if a run ever breaks). A run exits at once if another
-# run is already going, so there is never more than one checker.
-
+# LOOP mode (default). GitHub's own schedule fires too rarely on this repo for
+# short intervals, so one run stays alive for up to ~5h40m and checks right
+# after each 5-minute bar closes, then starts the next run before it ends:
+#   - checks at 20 s and 50 s after every bar close from 10:00 to 15:30 ET
+#     (gate.py --next-check; Yahoo's 5-minute data runs ~20 s behind, a bar
+#     still missing at +20 s is decided at +50 s; a decided bar is never
+#     re-decided), each check = `python main.py` (main.run_once, the same code
+#     the replay benchmark runs);
+#   - when no check can alert any more today (after 15:30, a half day's 13:00
+#     close, holidays, weekends) the run idles, re-asking gate.py every 30 min;
+#   - when the ~5h40m limit is reached, it saves state and ALWAYS starts the next
+#     run (a gate error falls back to a 5-minute grid; main.py still skips closed
+#     markets). The chain runs around the clock, free on a public repo, because
+#     GitHub's own schedule fires rarely and hours late on this repo.
+# The schedule is only a backup kick that restarts the chain if a run ever dies
+# (hourly on weekdays across the session in both DST offsets; a run that starts
+# before 10:00 ET sleeps until the first check). While an older run is in progress or
+# queued, a run waits (up to 3 min, for a finishing run to hand over) and then
+# exits, so there is never more than one checker.
+# State (today's sent alerts, decided bars) lives in the Actions cache: restored
+# at the start of each run, saved at its end (before the next run starts), and
+# main.py writes it to disk BEFORE every Discord post. The alert log is
+# committed at most once per run, only if it has new rows.
+# Cost: the repo is public, so Actions minutes are free; a trading day uses
+# ~6-8 runner hours (one run sleeps from its start until 10:00).
+# Alternatives: archive/workflows/spy_bot_budget_cron.yml (short cron checks,
+# for a private repo's 2,000-minute budget) and spy_bot_fast.yml.
 on:
   schedule:
-    - cron: "17 * * * 1-5"
+    - cron: "17 13-20 * * 1-5"
   workflow_dispatch:
-    inputs:
-      force_off_hours:
-        description: "Run one check even outside market hours (for testing)"
-        type: boolean
-        default: false
 
 permissions:
   contents: write
   actions: write
+
+env:
+  STATE_FILE: .bot_state/state.json
+  LOG_FILE: .bot_state/alerts_log.csv
+  RUN_MINUTES: "340"
 
 jobs:
   check:
@@ -48,54 +67,120 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.guard.outputs.run == 'true'
 
-      - uses: actions/setup-python@v5
+      # Logs the next check time. The run always continues (it idles on days with
+      # nothing left), so the chain keeps itself alive.
+      - name: Anything left to check today?
+        id: gate
         if: steps.guard.outputs.run == 'true'
+        run: |
+          next=$(python3 gate.py --next-check || echo error)
+          echo "[gate] next check: $next"
+          # Always continue: on a day with nothing left the run idles and hands over to the
+          # next run, so the chain never depends on GitHub's unreliable schedule to restart.
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      # The newest saved state (today's alerts already sent, bars already decided).
+      - name: Restore bot state
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .bot_state
+          key: bot-state-${{ github.run_id }}
+          restore-keys: |
+            bot-state-
+
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.run == 'true'
         with:
           python-version: "3.11"
+          cache: pip
 
       - name: Install dependencies
-        if: steps.guard.outputs.run == 'true'
+        if: steps.gate.outputs.run == 'true'
         run: pip install -r requirements.txt
 
-      - name: Check every 5 minutes for ~5h40m
-        if: steps.guard.outputs.run == 'true'
+      - name: Check after every 5-minute bar (up to ~5h40m)
+        id: loop
+        if: steps.gate.outputs.run == 'true'
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
-          if [ "${{ inputs.force_off_hours }}" = "true" ]; then
-            python main.py --force-off-hours
+          end=$(( $(date +%s) + RUN_MINUTES * 60 ))
+          chain=false
+          while :; do
+            next=$(python3 gate.py --next-check || echo error)
+            if [ "$next" = "none" ]; then
+              # Nothing left today: re-ask the gate every 30 min (a new ET day brings new
+              # checks), and hand over to the next run when this run's time is up.
+              now=$(date +%s)
+              if [ $(( now + 1800 )) -ge "$end" ]; then
+                [ "$end" -gt "$now" ] && sleep $(( end - now ))
+                echo "[loop] idle, run time used up -- the next run takes over"; chain=true; break
+              fi
+              sleep 1800; continue
+            fi
+            if [ "$next" = "error" ]; then   # fail open: plain 5-minute grid, bar close + 20 s (main.py still guards closed markets)
+              next=$(( ($(date +%s) / 300 + 1) * 300 + 20 ))
+            fi
+            if [ "$next" -ge "$end" ]; then
+              # Always chain: the chain runs around the clock (free on a public repo), so it
+              # never depends on GitHub's schedule, which fires rarely and late on this repo.
+              # The hourly backup schedule only restarts it if a run ever dies.
+              echo "[loop] run time used up -- the next run takes over"; chain=true
+              break
+            fi
+            now=$(date +%s)
+            if [ "$next" -gt "$now" ]; then sleep $(( next - now )); fi
+            python main.py || echo "[loop] check failed, continuing"
+          done
+          echo "chain=$chain" >> "$GITHUB_OUTPUT"
+
+      # Saved even if the loop failed: an alert that was already posted is
+      # recorded in state.json before the post, so it is never re-sent.
+      - name: Save bot state
+        if: always() && steps.gate.outputs.run == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .bot_state
+          key: bot-state-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # At most once per run: copy new rows of the cached alert log into
+      # alerts_log.csv and commit (only if there are new rows).
+      - name: Commit the alert log
+        if: always() && steps.gate.outputs.run == 'true'
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          src="$LOG_FILE"
+          if [ ! -s "$src" ]; then
+            echo "No alert log in the cache."
             exit 0
           fi
-          end=$(( $(date +%s) + 340*60 ))
-          while [ "$(date +%s)" -lt "$end" ]; do
-            python main.py || echo "[loop] check failed, continuing"
-            now=$(date +%s)
-            next=$(( (now / 300 + 1) * 300 + 10 ))
-            [ "$next" -ge "$end" ] && break
-            sleep $(( next - now ))
+          if [ ! -f alerts_log.csv ]; then head -n 1 "$src" > alerts_log.csv; fi
+          tail -n +2 "$src" | while IFS= read -r line; do
+            grep -qxF -- "$line" alerts_log.csv || printf '%s\n' "$line" >> alerts_log.csv
           done
-
-      - name: Commit updated log (optional history)
-        if: always() && steps.guard.outputs.run == 'true'
-        run: |
           git config user.name "spy-alert-bot"
           git config user.email "actions@users.noreply.github.com"
-          for f in alerts_log.csv state.json open_positions.json live_results_log.csv; do
-            [ -f "$f" ] && git add -f "$f"
-          done
-          git diff --cached --quiet || git commit -m "Update alert log [skip ci]"
-          git pull --rebase -q || true
-          git push || true
-
-      - name: Start the next run
-        # Keep the chain going Mon-Fri. After Friday's close it stops for the
-        # weekend; the backup schedule restarts it on Monday.
-        if: always() && steps.guard.outputs.run == 'true' && inputs.force_off_hours != true
-        run: |
-          dow=$(date -u +%u); hour=$(date -u +%H)
-          if [ "$dow" -le 4 ] || { [ "$dow" = "5" ] && [ "$hour" -lt 21 ]; } || [ "$dow" = "7" ]; then
-            gh workflow run spy_bot.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}"
-            echo "Next run started."
-          else
-            echo "Weekend: not chaining. The backup schedule restarts it on Monday."
+          git add -f alerts_log.csv
+          if git diff --cached --quiet; then
+            echo "No new alerts to commit."
+            exit 0
           fi
+          git commit -m "Update alert log [skip ci]"
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:${BRANCH}"; then
+              exit 0
+            fi
+            git pull --rebase origin "${BRANCH}"
+          done
+          echo "::error::Could not push the alert log after 3 attempts"
+          exit 1
+
+      # When the run hit its time limit (state is already saved above). This happens
+      # around the clock, so the chain never stops on its own.
+      - name: Start the next run
+        if: always() && steps.loop.outputs.chain == 'true'
+        run: |
+          gh workflow run spy_bot.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}"
+          echo "Next run started."
