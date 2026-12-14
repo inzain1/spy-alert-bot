@@ -13,7 +13,8 @@ import numpy as np
 import pandas as pd
 
 DEFAULT = dict(or_min=15, buf=0.0005, last_min=380, vwap_min_start=30, vwap_hold=15,
-               vol_x=3.0, vol_body=0.0008, burst=0.003, cap=10, cooldown=10)
+               vol_x=3.0, vol_body=0.0008, burst=0.003, cap=10, cooldown=10,
+               exh_look=10, exh_fade=0.7, exh_gap=30)
 
 
 def triggers(g: pd.DataFrame, prev: pd.Series | None, p: dict) -> list[tuple[int, int, str]]:
@@ -24,6 +25,9 @@ def triggers(g: pd.DataFrame, prev: pd.Series | None, p: dict) -> list[tuple[int
     vwap = np.cumsum(tp * v) / np.maximum(np.cumsum(v), 1)
     out = []
     fired = set()
+    hi, lo = np.maximum.accumulate(h), np.minimum.accumulate(l)
+    k = p.get("exh_look", 10)
+    exh_hi = exh_lo = -10_000
     orn = p["or_min"]
     orh, orl = h[:orn].max(), l[:orn].min()
     buf = p["buf"]
@@ -56,6 +60,16 @@ def triggers(g: pd.DataFrame, prev: pd.Series | None, p: dict) -> list[tuple[int
             body = (c[i] - o[i]) / o[i]
             if v[i] >= p["vol_x"] * av and abs(body) >= p["vol_body"]:
                 out.append((i, int(np.sign(body)), "Volume surge"))
+        # exhaustion: a new high (low) of the day in the last k minutes, volume fading below
+        # exh_fade x the 20 minutes before, then the first bar closing below (above) the two
+        # previous bars' lows (highs) -> alert in the reversal direction
+        if "exh_look" in p and i >= max(30, k + 21):
+            base = v[i - k - 20:i - k].mean()
+            fade = v[i - k:i].mean() < p["exh_fade"] * base
+            if fade and hi[i - 1] > hi[i - k - 1] and c[i] < l[i - 2:i].min() and i - exh_hi > p["exh_gap"]:
+                out.append((i, -1, "Exhaustion at the high")); exh_hi = i
+            if fade and lo[i - 1] < lo[i - k - 1] and c[i] > h[i - 2:i].max() and i - exh_lo > p["exh_gap"]:
+                out.append((i, 1, "Exhaustion at the low")); exh_lo = i
         # 5-minute momentum burst
         if i >= 5:
             r5 = c[i] / c[i - 5] - 1
