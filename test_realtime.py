@@ -139,3 +139,22 @@ def test_resolve_waits_until_the_move_is_decided():
     flat = bars.iloc[:45]                                        # 4 bars after an alert at bar 40, no +-0.2% yet
     assert rt_signals.resolve(flat, 40, 1, final=False) is None
     assert rt_signals.resolve(flat, 40, 1, final=True) == 0.5
+
+
+def test_each_alert_says_where_the_setup_fails():
+    bars = day_bars(breakout_at=40)
+    prev = {"h": 610.0, "l": 590.0}
+    orh = bars["h"].iloc[:15].max()
+    e = realtime.build_embed("Opening range breakout", 1, bars, 40, prev, rt_signals.DEFAULT)
+    f = {x["name"]: x["value"] for x in e["fields"]}
+    assert f["Setup fails if"] == f"SPY closes back below {orh:.2f} (the opening range high)."
+    e = realtime.build_embed("Broke below yesterday's low", -1, bars, 40, prev, rt_signals.DEFAULT)
+    assert {x["name"]: x["value"] for x in e["fields"]}["Setup fails if"] == \
+        "SPY closes back above 590.00 (yesterday's low)."
+    e = realtime.build_embed("Exhaustion at the high", -1, bars, 40, prev, rt_signals.DEFAULT)
+    hi = bars["h"].iloc[:41].max()
+    assert {x["name"]: x["value"] for x in e["fields"]}["Setup fails if"] == f"SPY trades above {hi:.2f} (today's high)."
+    for kind in realtime.HISTORY:                       # every trigger has a level
+        d = -1 if any(w in kind for w in ("down", "below", "Lost", "high")) and "above" not in kind else 1
+        e = realtime.build_embed(kind, d, bars, 40, prev, rt_signals.DEFAULT)
+        assert "Setup fails if" in {x["name"] for x in e["fields"]}, kind
