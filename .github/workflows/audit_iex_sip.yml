@@ -1,0 +1,24 @@
+name: Audit IEX vs SIP (read-only)
+# Runs only on pushes to the audit branch. Fetches historical bars and prints a
+# comparison. No Discord webhook, no commits.
+on:
+  push:
+    branches: [audit-2026-12]
+    paths: [audit/**, .github/workflows/audit_iex_sip.yml]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - name: Compare IEX and SIP bars and triggers
+        env:
+          APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
+          APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
+        run: python audit/iex_vs_sip.py
