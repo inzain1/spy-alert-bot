@@ -1,0 +1,97 @@
+name: SPY alert bot (fast mode)
+
+# FAST mode: one job per trading day that sleeps until each 5-minute bar closes
+# and evaluates it within seconds (vs. about 1 minute plus GitHub's scheduling
+# delay in budget mode). It runs 09:45-15:31 ET with tier C on (to 14:31 with
+# tier C off on a VIX > 15 day; it exits at once if no active rule can fire), so
+# it costs ~350 Actions minutes a day, ~7,500 a month: far over a private repo's
+# 2,000. Only for a PUBLIC repo (free minutes) or a self-hosted runner.
+#
+# To switch: uncomment the schedule below AND disable spy_bot.yml (Actions tab
+# -> SPY alert bot -> "..." -> Disable workflow). Both share the same cached
+# state, so nothing is sent twice.
+on:
+  # schedule:
+  #   # Two lines cover daylight saving; the run that does not start in the
+  #   # 09:xx ET hour exits immediately (main.run_day checks SCHEDULE_CRON).
+  #   - cron: "45 13 * * 1-5"   # 09:45 EDT (summer) / 08:45 EST -> exits in winter
+  #   - cron: "45 14 * * 1-5"   # 09:45 EST (winter) / 10:45 EDT -> exits in summer
+  workflow_dispatch:
+
+concurrency:
+  group: spy-alert-bot
+  cancel-in-progress: false
+
+env:
+  STATE_FILE: .bot_state/state.json
+  LOG_FILE: .bot_state/alerts_log.csv
+
+jobs:
+  day:
+    runs-on: ubuntu-latest
+    timeout-minutes: 380
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore bot state
+        uses: actions/cache/restore@v4
+        with:
+          path: .bot_state
+          key: bot-state-${{ github.run_id }}
+          restore-keys: |
+            bot-state-
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run the trading day
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          SCHEDULE_CRON: ${{ github.event.schedule }}
+        run: python main.py --fast
+
+      - name: Save bot state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .bot_state
+          key: bot-state-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # One job per day, so this commits at most once a day (only on alert days).
+      - name: Commit the day's alert log
+        if: always()
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          src="$LOG_FILE"
+          if [ ! -s "$src" ]; then
+            echo "No alert log in the cache."
+            exit 0
+          fi
+          if [ ! -f alerts_log.csv ]; then head -n 1 "$src" > alerts_log.csv; fi
+          tail -n +2 "$src" | while IFS= read -r line; do
+            grep -qxF -- "$line" alerts_log.csv || printf '%s\n' "$line" >> alerts_log.csv
+          done
+          git config user.name "spy-alert-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -f alerts_log.csv
+          if git diff --cached --quiet; then
+            echo "No new alerts to commit."
+            exit 0
+          fi
+          git commit -m "Update alert log [skip ci]"
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:${BRANCH}"; then
+              exit 0
+            fi
+            git pull --rebase origin "${BRANCH}"
+          done
+          echo "::error::Could not push the alert log after 3 attempts"
+          exit 1

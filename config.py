@@ -1,97 +1,98 @@
 """
-Configuration for the SPY alert bot.
+Configuration for the SPY alert bot (v2: opening drive + opening-drive failure).
 
-All values can be overridden with environment variables of the same name
-(useful for GitHub Actions secrets / local .env files). Nothing here
-requires a paid data or brokerage subscription -- price data comes from
+Every value can be overridden with an environment variable of the same name.
+Nothing here needs a paid data or brokerage subscription: prices come from
 Yahoo Finance via yfinance.
+
+The rule parameters below were chosen on 2011-2021 data and checked on
+2022-2024 (see .long-horizon/spy-alert-bot-upgrade/research/SIGNALS.md and
+research/r2/SIGNALS_R2.md). They were pre-registered for the 2025-2026 holdout,
+which found no direction edge (HOLDOUT_RESULT.md); the bot ships as a "SPY is
+moving" feed. The holdout is spent: do not tune them on 2025+ data.
 """
 import os
+
+
+def _env(name, default):
+    v = os.environ.get(name)
+    return default if v is None or v.strip() == "" else v
+
+
+def _bool(name, default):
+    return str(_env(name, "true" if default else "false")).strip().lower() in ("1", "true", "yes", "on")
+
 
 # --- Alerting -----------------------------------------------------------
 DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "")
 
-# --- Market ---------------------------------------------------------------
-SYMBOL = os.environ.get("SYMBOL", "SPY")
+# --- Market data (free, yfinance) ----------------------------------------
+SYMBOL = _env("SYMBOL", "SPY")
+VIX_SYMBOL = _env("VIX_SYMBOL", "^VIX")
+INTERVAL = "5m"                       # the rules are defined on 5-minute bars
+ATR_DAYS = int(_env("ATR_DAYS", 14))  # ATR14% = mean true range / prior close, last 14 completed sessions
 
-# Bar interval used for signal detection. yfinance supports 1m/2m/5m/15m/etc.
-# 5m is a good default: enough resolution for intraday zones, low noise,
-# and yfinance keeps ~60 days of 5m history (only ~7 days of 1m history).
-INTERVAL = os.environ.get("INTERVAL", "5m")
+# --- Signals (pluggable: comma-separated rule names, see signals.RULES) -----
+# Tier A: opening_drive, od_failure. Tier B: trend_continuation. Tier C (FYI):
+# the rest. Parameters below are the pre-registered research values (R1-R3).
+SIGNALS = [s.strip() for s in _env("SIGNALS", ",".join([
+    "opening_drive", "od_failure", "trend_continuation",
+    "trend_cont_lowvix", "od_lowvix", "pullback", "pm_break", "pdhl_reclaim", "round_level", "ib_fade",
+])).split(",") if s.strip()]
+# One switch for the whole tier C (more, smaller-setup alerts; out of sample no
+# family, A, B or C, beat a coin flip on direction).
+TIER_C_ENABLED = _bool("TIER_C_ENABLED", True)
 
-# How many days of history to pull each run. Needs to cover the lookback
-# windows used for swing-based support/resistance (see indicators.py).
-LOOKBACK_PERIOD = os.environ.get("LOOKBACK_PERIOD", "5d")
+# Opening drive: at the 5-minute bar closing 10:00 (else 10:30), |close/open - 1| >= OD_K x ATR14%.
+OD_K = float(_env("OD_K", 0.35))
+VIX_GATE = float(_env("VIX_GATE", 15.0))      # tier A/B need the prior ^VIX close above this
+# Opening-drive failure: back through the open by ODF_MARGIN x ATR14% x open, up to the bar closing ODF_DEADLINE.
+ODF_MARGIN = float(_env("ODF_MARGIN", 0.15))
+ODF_DEADLINE = _env("ODF_DEADLINE", "14:00")
+# Trend continuation (tier B): move from the open >= F2_K x ATR14% and close in the outer quarter of the day's range.
+F2_K = float(_env("F2_K", 0.5))
+# Round-number levels (tier C): SPY multiples of this (index-scale prices use 10x).
+ROUND_STEP = float(_env("ROUND_STEP", 2.5))
 
-# --- Indicators -------------------------------------------------------
-EMA_FAST = int(os.environ.get("EMA_FAST", 9))
-EMA_SLOW = int(os.environ.get("EMA_SLOW", 20))
-RSI_LEN = int(os.environ.get("RSI_LEN", 14))
-ATR_LEN = int(os.environ.get("ATR_LEN", 14))
+# Combining: at most this many alerts a day, none within the cooldown of the
+# previous one (od_failure is exempt), none about a bar closing after LAST_ALERT_TIME_ET.
+MAX_ALERTS_PER_DAY = int(_env("MAX_ALERTS_PER_DAY", 4))
+COOLDOWN_MINUTES = int(_env("COOLDOWN_MINUTES", 30))
+FIRST_DECISION_ET = "10:00"
+LAST_ALERT_TIME_ET = _env("LAST_ALERT_TIME_ET", "15:30")
+# Strength = move SIZE (not confidence), from ATR14%: tiers cut at these values.
+# The only label that ordered anything out of sample (2025-26 next-60-min range
+# LOW 0.33% / MEDIUM 0.49% / HIGH 0.78%); no tier or rule family had a direction edge.
+ATR_TIER_CUTS = (1.1, 1.5)
 
-# Number of bars on each side a bar must beat to count as a swing high/low
-# (a "fractal"). Higher = fewer, more significant levels.
-SWING_STRENGTH = int(os.environ.get("SWING_STRENGTH", 3))
+# The pre-registered scoring bracket (+/- this %, else the close). No longer shown in
+# the alert: the holdout found no direction edge to trade on it.
+EXIT_BRACKET_PCT = float(_env("EXIT_BRACKET_PCT", 0.3))
 
-# Nearby swing levels within this many ATRs of each other get merged into
-# a single zone.
-ZONE_MERGE_ATR_MULT = float(os.environ.get("ZONE_MERGE_ATR_MULT", 0.35))
+# --- Run model --------------------------------------------------------------
+# loop (default): .github/workflows/spy_bot.yml keeps one ~5h40m run alive that
+#   runs `main.py` (one check) 20 s and 50 s after every 5-minute bar close
+#   10:00-15:30 ET (gate.py) and chains the next run; repo public, minutes free.
+# budget (archived, archive/workflows/spy_bot_budget_cron.yml): cron every 10 min
+#   for a private repo's 2,000-minute budget; each run evaluates every completed
+#   bar since the previous run.
+# fast: .github/workflows/spy_bot_fast.yml runs `main.py --fast`, one job per day
+#   that sleeps until each bar it needs and evaluates it within seconds. Lower
+#   latency, but far more Actions minutes: only for a public repo or a
+#   self-hosted runner.
+# A bar that can only be evaluated later than this after it closed is skipped,
+# so the feed never sends a stale "SPY is moving" note. (The pre-2025 research
+# saw a direction edge that shrank with delay; the 2025-26 holdout found no
+# direction edge at all, so this limit is about freshness, not edge.)
+MAX_ALERT_DELAY_MINUTES = float(_env("MAX_ALERT_DELAY_MINUTES", 10))
+# Poll yfinance this often while waiting for a just-closed bar to show up.
+POLL_SECONDS = float(_env("POLL_SECONDS", 5))
+# First poll this many seconds after the bar's close time.
+SETTLE_SECONDS = float(_env("SETTLE_SECONDS", 2))
+# The scheduled job must be the one meant to start in this ET hour (the
+# workflow has two cron lines, one per DST state; the other exits at once).
+JOB_START_HOUR_ET = int(_env("JOB_START_HOUR_ET", 9))
 
-# How close price needs to be to a zone (in ATRs) to count as "testing" it.
-ZONE_TOUCH_ATR_MULT = float(os.environ.get("ZONE_TOUCH_ATR_MULT", 0.25))
-
-# How far beyond a zone price must close (in ATRs) to count as a breakout.
-BREAKOUT_ATR_MULT = float(os.environ.get("BREAKOUT_ATR_MULT", 0.15))
-
-# Volume must be at least this multiple of the recent average to confirm
-# a bounce/rejection/breakout signal (a hard requirement for those three
-# kinds). Trend signals do NOT require this outright -- see the trend
-# block in signals.py -- volume below this line just drags that alert's
-# conviction score down instead of blocking it.
-VOLUME_CONFIRM_MULT = float(os.environ.get("VOLUME_CONFIRM_MULT", 1.3))
-
-# --- Signal hygiene -----------------------------------------------------
-# Don't re-fire the same zone+direction alert within this many minutes.
-COOLDOWN_MINUTES = int(os.environ.get("COOLDOWN_MINUTES", 20))
-
-# --- Logging --------------------------------------------------------------
-LOG_FILE = os.environ.get("LOG_FILE", "alerts_log.csv")
-STATE_FILE = os.environ.get("STATE_FILE", "state.json")
-
-# --- Higher-timeframe trend filter -----------------------------------------
-# Only let a signal through if its direction agrees with the trend on a
-# slower timeframe, built by resampling the same bars already fetched (no
-# extra network call, and automatically walk-forward safe in backtest.py
-# since it only ever sees bars up to "now"). Meant to cut down on signals
-# that fire during choppy, directionless stretches on the base interval.
-# A "neutral" higher-timeframe reading (no clean EMA stack, or not enough
-# higher-timeframe bars accumulated yet) doesn't filter anything -- there's
-# nothing confident to disagree with. Set HTF_FILTER_ENABLED=false to fall
-# back to the original single-timeframe rules. See indicators.htf_trend.
-HTF_FILTER_ENABLED = os.environ.get("HTF_FILTER_ENABLED", "true").lower() == "true"
-HTF_RESAMPLE_MINUTES = int(os.environ.get("HTF_RESAMPLE_MINUTES", 15))
-HTF_EMA_FAST = int(os.environ.get("HTF_EMA_FAST", 9))
-HTF_EMA_SLOW = int(os.environ.get("HTF_EMA_SLOW", 20))
-
-# Which signal kinds the filter actually applies to. Trend-following
-# signals only, by default -- a bounce is specifically meant to catch a
-# reversal AT a zone, which by definition happens before the slower
-# timeframe has flipped, so gating bounces on HTF agreement would filter
-# out exactly the early reversals they're designed to catch (this was
-# confirmed empirically: a blanket version of this filter ate the
-# project's own synthetic support-bounce test case). Breakout is left out
-# by default too, since a breakout against the prevailing HTF trend can
-# be a genuine early trend change rather than noise -- add "breakout" here
-# if you want to experiment with gating it as well.
-HTF_FILTER_KINDS = {k.strip() for k in os.environ.get("HTF_FILTER_KINDS", "trend").split(",") if k.strip()}
-
-# --- Quality filter -------------------------------------------------------
-# Combines the backtested win rate for this exact signal type with the
-# alert's own conviction score into a single PASS/FAIL/UNDECIDED verdict
-# (see alerts.filter_verdict). These are reasonable starting points, not
-# validated thresholds -- 55% gives some margin above the 50% breakeven
-# line (to cover spread/theta costs a 1:1 ATR backtest doesn't model), and
-# 6/10 conviction requires more than a bare-minimum qualifying setup.
-# Tune both as you accumulate live results in live_results_log.csv.
-FILTER_MIN_WIN_RATE = float(os.environ.get("FILTER_MIN_WIN_RATE", 55.0))
-FILTER_MIN_CONVICTION = int(os.environ.get("FILTER_MIN_CONVICTION", 6))
+# --- Files ----------------------------------------------------------------
+LOG_FILE = _env("LOG_FILE", "alerts_log.csv")
+STATE_FILE = _env("STATE_FILE", "state.json")

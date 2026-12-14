@@ -1,0 +1,5 @@
+# Test + replay-harness only (NOT needed by the bot on GitHub Actions).
+-r requirements.txt
+pytest>=8
+time-machine>=2.14
+pyyaml>=6

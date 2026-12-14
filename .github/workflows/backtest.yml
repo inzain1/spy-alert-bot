@@ -1,40 +1,45 @@
-name: SPY backtest
+name: SPY replay comparison
+
+# Rerun the benchmark yourself: replays the old bot (baseline ref) and this
+# branch's bot over Yahoo's last ~60 days of SPY 5-minute bars, on their own
+# live code paths with a simulated clock (nothing is posted to Discord), and
+# uploads the report as an artifact. Manual only (no schedule: saves Actions
+# minutes) and it never commits anything.
 on:
-  schedule:
-    - cron: "0 10 * * 6"
   workflow_dispatch:
     inputs:
-      period:
-        description: "History window (yfinance period string, e.g. 60d, 30d)"
+      baseline_ref:
+        description: "Git ref of the version to compare against (e.g. origin/main, a tag or a sha)"
         type: string
-        default: "60d"
-      htf_filter:
-        description: "Enable the higher-timeframe trend filter (uncheck to A/B compare against the un-filtered rules)"
-        type: boolean
-        default: true
+        default: "origin/main"
+      jitter_sec:
+        description: "Random extra lateness per loop check, 0..N seconds"
+        type: string
+        default: "10"
+
 jobs:
-  backtest:
+  compare:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the baseline ref is exported with `git archive`
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
       - name: Install dependencies
-        run: pip install -r requirements.txt
-      - name: Run backtest
-        env:
-          HTF_FILTER_ENABLED: ${{ inputs.htf_filter }}
-        run: python backtest.py --period "${{ inputs.period || '60d' }}"
-      - name: Upload results CSV
+        run: pip install -r requirements-dev.txt
+      - name: Replay and score
+        run: >
+          python replay.py compare --name actions --refresh-data --holdout
+          --delay-sec 0 --jitter-sec "${{ inputs.jitter_sec }}"
+          --configs baseline_designed=${{ inputs.baseline_ref }}:persist:loop
+          candidate=WORKTREE:persist:loop candidate_AB=WORKTREE:persist:loop@TIER_C_ENABLED=false
+      - name: Upload report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: backtest-results
-          path: backtest_results.csv
-      - name: Commit updated stats summary
-        run: |
-          git config user.name "spy-alert-bot"
-          git config user.email "actions@users.noreply.github.com"
-          git add -f backtest_stats.json
-          git diff --cached --quiet || git commit -m "Update backtest stats [skip ci]"
-          git push || (git pull --rebase origin main && git push)
+          name: replay-report
+          path: .long-horizon/spy-alert-bot-upgrade/runs/actions/

@@ -1,0 +1,162 @@
+name: SPY alert bot (budget cron, archived alternative)
+
+# ARCHIVED ALTERNATIVE (W3). The default is now the self-restarting loop in
+# .github/workflows/spy_bot.yml (repo public: Actions minutes are free; GitHub's
+# schedule barely fired on this repo). This cron mode is kept for a PRIVATE repo
+# with the 2,000-minute budget. To use it: copy it to .github/workflows/ (and copy
+# the gate from git history, commit c1183c1: gate.py `should_run`), disable the loop.
+# Replay check on CFD 2022-2024 (runs/w3_cfd_validate_10min*): edge vs coin +2.6
+# points without GitHub lateness, +0.1 with 0..10 min lateness and 10% dropped runs.
+#
+# BUDGET mode. One short check every 10 minutes, at :01, :11, ... :51,
+# from 10:01 to 15:31 ET: 34 checks per trading day.
+#   - Tier A/B checkpoints are 5-minute bars closing at :00 / :30 (opening drive
+#     10:00/10:30, trend continuation 11:00-14:30), so the 10-minute grid decides
+#     them about 1 minute after the close (plus GitHub's own lateness). Bars
+#     closing at :x5 (opening-drive failure, tier C) are decided ~6 minutes late.
+#   - Every run decides all bars that closed since the last run and skips any that
+#     closed more than MAX_ALERT_DELAY_MINUTES (10) ago: never a stale alert.
+# Cron is UTC and has no DST, so the lines are split by month: EDT (UTC-4) in
+# April-October, EST (UTC-5) in December-February. March and November contain a
+# DST switch date, so they run the UNION of both sets (14:01-20:31 UTC, 40 checks
+# per weekday, every 10 minutes like the rest); on any given day 6 of those fall
+# outside 10:01-15:31 ET and stop at the gate.
+# The first step (gate.py, the runner's own python3, nothing installed) stops a
+# run within seconds on NYSE holidays, outside the alert window and after a half
+# day's 13:00 close. Installed packages are cached (no pip install on a hit).
+#
+# Actions minutes (a private repo gets 2,000/month; each job is billed rounded UP
+# to a whole minute, so every run costs at least 1 minute):
+#   assumptions: check run ~30-50 s (checkout, state cache, cached packages,
+#   3 yfinance downloads) -> 1 min, sometimes 2; gated run and log commit ~10 s
+#   -> 1 min; 21-22 weekdays a month.
+#   typical month:   (34 checks + 1 log commit) x 22 =   770 min
+#   March/November:  (40 checks + 1 log commit) x 22 =   902 min
+#   every check billed 2 min: (34x2 + 1) x 22 = 1,518; March/November
+#   (34x2 + 6 + 1) x 22 = 1,650; if even the gated runs billed 2: 1,804 (under
+#   2,000, but not by much: watch Settings -> Billing in March/November).
+# 5-minute option (decides :x5 bars ~1 minute after the close instead of ~6):
+# see README "5-minute cadence"; ~1,350 min/month at 1 min per run, ~2,700 if
+# every run billed 2 minutes (over the free 2,000).
+# For lower latency on a public repo or self-hosted runner, use spy_bot_fast.yml.
+on:
+  schedule:
+    # EDT, April-October: 10:01-15:31 ET
+    - cron: "1-51/10 14-18 * 4-10 1-5"
+    - cron: "1-31/10 19 * 4-10 1-5"
+    # EST, December-February: 10:01-15:31 ET
+    - cron: "1-51/10 15-19 * 1,2,12 1-5"
+    - cron: "1-31/10 20 * 1,2,12 1-5"
+    # March and November (a DST switch inside the month): both offsets
+    - cron: "1-51/10 14-19 * 3,11 1-5"
+    - cron: "1-31/10 20 * 3,11 1-5"
+    # after the close: commit the day's alert log (once a day)
+    - cron: "45 21 * * 1-5"
+  workflow_dispatch:
+
+# One run at a time, so each run sees the state the previous one saved.
+concurrency:
+  group: spy-alert-bot
+  cancel-in-progress: false
+
+env:
+  # State lives in the Actions cache, not in git: no commit per run.
+  STATE_FILE: .bot_state/state.json
+  LOG_FILE: .bot_state/alerts_log.csv
+  LOG_CRON: "45 21 * * 1-5"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # Saves minutes: stop before any cache restore or install when this run
+      # cannot alert (holiday, outside the window, half day after 13:00).
+      # Fails open: if the gate itself breaks, the check runs.
+      - name: Market-hours gate
+        id: gate
+        if: github.event.schedule != env.LOG_CRON
+        run: python3 gate.py || echo "run=true" >> "$GITHUB_OUTPUT"
+
+      # The newest saved state (today's alerts already sent, bars already checked).
+      # Keys are unique per run; the prefix restores the most recent one.
+      - name: Restore bot state
+        if: steps.gate.outputs.run == 'true' || github.event.schedule == env.LOG_CRON || github.event_name == 'workflow_dispatch'
+        uses: actions/cache/restore@v4
+        with:
+          path: .bot_state
+          key: bot-state-${{ github.run_id }}
+          restore-keys: |
+            bot-state-
+
+      - uses: actions/setup-python@v5
+        id: py
+        if: steps.gate.outputs.run == 'true'
+        with:
+          python-version: "3.11"
+
+      # The installed packages themselves are cached (keyed on requirements.txt),
+      # so a normal run skips pip entirely.
+      - name: Restore installed packages
+        id: deps
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.pythonLocation }}
+          key: pyenv-${{ runner.os }}-${{ steps.py.outputs.python-version }}-${{ hashFiles('requirements.txt') }}
+
+      - name: Install dependencies
+        if: steps.gate.outputs.run == 'true' && steps.deps.outputs.cache-hit != 'true'
+        run: pip install -r requirements.txt
+
+      - name: Check for alerts
+        if: steps.gate.outputs.run == 'true'
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python main.py
+
+      # Saved even if the check failed: an alert that was already posted is
+      # recorded in state.json before the post, so it is never re-sent.
+      - name: Save bot state
+        if: always() && steps.gate.outputs.run == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .bot_state
+          key: bot-state-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # Once a day: copy new rows of the cached alert log into alerts_log.csv
+      # and commit (only on days with alerts).
+      - name: Commit the day's alert log
+        if: github.event.schedule == env.LOG_CRON || github.event_name == 'workflow_dispatch'
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          src="$LOG_FILE"
+          if [ ! -s "$src" ]; then
+            echo "No alert log in the cache."
+            exit 0
+          fi
+          if [ ! -f alerts_log.csv ]; then head -n 1 "$src" > alerts_log.csv; fi
+          tail -n +2 "$src" | while IFS= read -r line; do
+            grep -qxF -- "$line" alerts_log.csv || printf '%s\n' "$line" >> alerts_log.csv
+          done
+          git config user.name "spy-alert-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -f alerts_log.csv
+          if git diff --cached --quiet; then
+            echo "No new alerts to commit."
+            exit 0
+          fi
+          git commit -m "Update alert log [skip ci]"
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:${BRANCH}"; then
+              exit 0
+            fi
+            git pull --rebase origin "${BRANCH}"
+          done
+          echo "::error::Could not push the alert log after 3 attempts"
+          exit 1

@@ -1,0 +1,2 @@
+timestamp,kind,direction,price,zone_label,zone_level,reasons
+2026-08-14 15:55:00-04:00,bounce,bullish,776.30,swing high,776.13,Price tested swing high near 776.13 and closed back above it | RSI rising (53 -> 57) | Volume 4.2x recent average

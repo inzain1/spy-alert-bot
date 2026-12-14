@@ -1,0 +1,71 @@
+name: SPY alert bot
+
+on:
+  schedule:
+    - cron: "*/5 13-20 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      force_off_hours:
+        description: "Run even outside market hours (for testing)"
+        type: boolean
+        default: false
+
+# One run at a time: an overlapping run would read state.json before the
+# previous run pushed it (and then have its own push rejected).
+concurrency:
+  group: spy-alert-bot
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run one check cycle
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [ "${{ inputs.force_off_hours }}" = "true" ]; then
+            python main.py --force-off-hours
+          else
+            python main.py
+          fi
+
+      # The cooldown and the live result tracker only work if this state
+      # survives to the next run. Runs even if the check step failed, so an
+      # alert that was already posted is never re-sent.
+      - name: Save bot state
+        if: always()
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          git config user.name "spy-alert-bot"
+          git config user.email "actions@users.noreply.github.com"
+          # Add only files that exist: one missing path makes `git add` fail
+          # for ALL of them (this silently lost every state.json before).
+          for f in state.json alerts_log.csv open_positions.json live_results_log.csv; do
+            if [ -f "$f" ]; then git add -f "$f"; fi
+          done
+          if git diff --cached --quiet; then
+            echo "No state changes to save."
+            exit 0
+          fi
+          git commit -m "Update bot state [skip ci]"
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:${BRANCH}"; then
+              exit 0
+            fi
+            git pull --rebase origin "${BRANCH}"
+          done
+          echo "::error::Could not push bot state after 3 attempts"
+          exit 1

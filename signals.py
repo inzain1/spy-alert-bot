@@ -1,339 +1,405 @@
 """
-Signal detection: turns indicators + zones into concrete, explainable
-alerts. Three signal types, all directional (bullish/bearish):
+Alert rules (v2, the pre-registered tiered set from research rounds R1-R3; see
+.long-horizon/spy-alert-bot-upgrade/research/r3/SIGNALS_R3.md). Do not tune these
+on 2025+ data: that period is the holdout that judges them.
 
-  1. BOUNCE   -- price tests a support/resistance zone, rejects it, and
-                 momentum + volume confirm the reaction.
-  2. BREAKOUT -- price closes decisively through a well-tested zone with
-                 above-average volume (continuation, not reaction).
-  3. TREND    -- price is on the right side of the fast EMA with RSI
-                 agreeing -- a "the trend is your friend" signal
-                 independent of any zone. This is a soft floor, not a
-                 strict requirement: a full EMA-fast/EMA-slow/VWAP stack,
-                 a stronger RSI push, and above-average volume all raise
-                 the conviction score instead of gating the signal
-                 outright, so a real-but-early lean still gets reported
-                 (as a lower-conviction alert) rather than staying silent.
+How rules work (pluggable: config.SIGNALS lists the active ones by name):
+  A rule is a class with `name`, `tier` ("A"/"B"/"C") and
+      candidates(day) -> list of (bar index b, direction +1/-1)
+  where `day` (DayBars) holds today's 5-minute bars that have CLOSED by the decision
+  time plus daily values known before the open. A candidate at bar b may use only
+  bars 0..b, so recomputing from scratch on every run is causal and gives the same
+  answer as the research code. The live job takes the candidates at the bar it is
+  deciding on and passes them through `combine()`.
 
-Every signal carries the exact numbers that triggered it so alerts are
-auditable, not just "the bot says buy." Each signal also carries a 0-10
-"conviction" score (see _score_conviction) -- a rough, purely technical
-read of how strong the underlying move looks (volume, momentum, structure),
-meant to help judge whether a given alert is worth acting on, not a
-guarantee of anything.
+Rule families A/B/C are internal tags (combine priority), NOT strength: in the one-shot
+2025-26 holdout (real SPY) none had a direction edge over a coin flip at the same minute
+(A -2.4, B -4.8, C -2.3 points). The alert's strength mark is the ATR14 move-size tier.
+Tier A (pre-2025 research had it above a coin flip; refuted out of sample):
+  opening_drive  bar closing 10:00, else 10:30: |close/open - 1| >= 0.35 x ATR14%
+                 -> with the move; prior VIX close > 15; once a day.
+  od_failure     after an opening-drive candidate: first close through the bar
+                 closing 14:00 that is back through the open by 0.15 x ATR14% x open
+                 -> the other way; once a day; exempt from the cooldown.
+Tier B:
+  trend_continuation  VIX > 15; bars closing 11:00, 11:30, ..., 14:30: move from
+                 the open >= 0.5 ATR and close in the outer quarter of the day's
+                 range -> with the move; not if it repeats today's opening drive.
+Tier C (config.TIER_C_ENABLED):
+  trend_cont_lowvix, od_lowvix, pullback, pm_break, pdhl_reclaim, round_level, ib_fade.
+Combination (combine): at one bar the higher tier wins; skip if 4 alerts were sent
+today, if the same bar+direction was sent, if < 30 min since the last alert (except
+od_failure), or if the bar closes after 15:30.
 """
+from __future__ import annotations
+
+import datetime as dt
 from dataclasses import dataclass, field
 
+import numpy as np
+import pandas as pd
+
 import config
-from indicators import Zone, htf_trend
+
+ET = "America/New_York"
+BAR = pd.Timedelta(minutes=5)
+TIER_RANK = {"A": 0, "B": 1, "C": 2}
+TIER_LABEL = {"A": "family A", "B": "family B", "C": "family C"}   # internal tags, not strength
 
 
-@dataclass
-class Signal:
-    kind: str          # "bounce", "breakout", "trend"
-    direction: str      # "bullish" or "bearish"
-    price: float
-    zone: Zone | None
-    reasons: list[str] = field(default_factory=list)
-    timestamp: object = None
-    conviction: int = 0                                    # 0-10, see _score_conviction
-    conviction_reasons: list[str] = field(default_factory=list)
-
-    def dedup_key(self) -> str:
-        zone_key = round(self.zone.level, 1) if self.zone else "none"
-        return f"{self.kind}:{self.direction}:{zone_key}"
+def bar_of(m: int) -> int:
+    """Index of the 5-minute bar that closes m minutes after 09:30."""
+    return m // 5 - 1
 
 
-def _clamp(x: float, lo: float, hi: float) -> float:
-    return max(lo, min(hi, x))
+def minutes(hhmm: str) -> int:
+    h, m = (int(x) for x in hhmm.split(":"))
+    return h * 60 + m - (9 * 60 + 30)
 
 
-# Conviction banding, shared between alerts.py (display label, e.g. "High
-# conviction") and backtest.py (segments win-rate stats per tier so
-# filter_verdict() can judge an alert against its OWN tier's track record
-# instead of one blanket number for the whole kind/direction). Defined once
-# here so the two can never drift apart -- an alert that displays as "High
-# conviction" is guaranteed to be graded against the "high" tier's stats.
-CONVICTION_TIERS = ("low", "medium", "high")
+class DayBars:
+    """Today's closed 5m bars as arrays + the daily context, with research-style helpers."""
+
+    def __init__(self, bars: pd.DataFrame, ctx):
+        self.bars = bars
+        self.ctx = ctx
+        self.t0 = bars.index[0]
+        # position on the 09:30-aligned grid (a missing bar leaves a NaN hole)
+        k = ((bars.index - self.t0) / BAR).astype(int)
+        n = int(k.max()) + 1
+        self.O, self.H, self.L, self.C = (np.full(n, np.nan) for _ in range(4))
+        for arr, col in ((self.O, "Open"), (self.H, "High"), (self.L, "Low"), (self.C, "Close")):
+            arr[k] = bars[col].to_numpy(float)
+        self.n = n
+        self.op = float(self.O[0])
+        self.atr = ctx.atr_pct / 100
+        self.vix = ctx.vix_prev
+        self.mv = (self.C / self.op - 1) / self.atr
+        self.hi = np.fmax.accumulate(self.H)
+        self.lo = np.fmin.accumulate(self.L)
+
+    def close_time(self, b: int) -> pd.Timestamp:
+        return self.t0 + (b + 1) * BAR
+
+    def has(self, b: int) -> bool:
+        return 0 <= b < self.n and np.isfinite(self.C[b])
 
 
-def conviction_tier(score: int) -> str:
-    """0-10 conviction score -> "low" / "medium" / "high" band."""
-    if score >= 8:
-        return "high"
-    if score >= 5:
-        return "medium"
-    return "low"
+# ------------------------------------------------------------------ rules ---
+class Rule:
+    name = ""
+    tier = "C"
+    vix_side = None   # "high": needs prior VIX > VIX_GATE; "low": needs <= VIX_GATE; None: either
+    last_m = 360      # latest decision, minutes after 09:30 (bounds how long fast mode watches)
+
+    def possible(self, ctx) -> bool:
+        if self.vix_side == "high":
+            return ctx.vix_prev > config.VIX_GATE
+        if self.vix_side == "low":
+            return ctx.vix_prev <= config.VIX_GATE
+        return True
+
+    def candidates(self, day: DayBars) -> list:
+        raise NotImplementedError
 
 
-def _score_conviction(
-    direction: str,
-    last,
-    atr: float,
-    zone: Zone | None,
-    vol_ratio: float,
-    ema_fast: float | None = None,
-    ema_slow: float | None = None,
-    vwap: float | None = None,
-) -> tuple[int, list[str]]:
-    """Rough 0-10 read of how technically strong this particular signal
-    looks, from three equally-weighted sub-scores:
+def _od_events(day: DayBars, k=0.35, cps=(30, 60)):
+    """(b, dir) of the first checkpoint with |mv| >= k (VIX not applied), or None."""
+    for m in cps:
+        b = bar_of(m)
+        if not day.has(b):
+            return None
+        if abs(day.mv[b]) >= k:
+            return b, int(np.sign(day.mv[b]))
+    return None
 
-      - Volume: for zone-based signals (bounce/breakout), how far above
-        the confirmation threshold volume actually ran (a bare-minimum
-        squeak past VOLUME_CONFIRM_MULT scores low; a real volume spike
-        scores high) -- those two kinds only ever reach this function
-        after already clearing that gate (see detect_signals), so 0/10
-        there means "barely squeaked past it," never "no volume." Trend
-        signals are NOT volume-gated, so an ordinary, average-volume bar
-        is the normal case for them, not a red flag -- scored instead
-        against "average volume" as the midpoint: 0 at no volume, ~5 at
-        the recent average, 10 at double the average or more. (Confirmed
-        live: without this split, every trend alert's volume sub-score
-        floored at 0-1/10 despite genuinely varied 0.5x-0.8x readings,
-        because the gate-anchored scale doesn't apply to an ungated
-        signal.)
-      - Momentum: how far RSI has pushed past the neutral 50 line in the
-        signal's direction.
-      - Structure: for zone-based signals (bounce/breakout), how tested
-        the zone is (touches) and how decisively price cleared it
-        (ATR-scaled distance). For trend signals (no zone), how separated
-        the fast EMA and VWAP are (a wider stack = a more established
-        trend, not a fresh, wobbly one), halved unless the full
-        EMA-fast/EMA-slow/VWAP stack is actually lined up in order --
-        trend signals only need a soft directional lean to fire at all
-        (see detect_signals), so this is what tells a fully-confirmed
-        trend apart from a bare, early one.
 
-    This is a heuristic, not a validated predictor -- treat it as a
-    "does this look like a clean technical setup" gauge, not an edge
-    computed from actual win-rate data. It has not itself been backtested
-    (see backtest.py for the one thing on this project that has).
-    """
-    reasons: list[str] = []
+class OpeningDrive(Rule):
+    name, tier = "opening_drive", "A"
+    vix_side, last_m = "high", 60
 
-    if zone is not None:
-        vol_span = max(3.0 - config.VOLUME_CONFIRM_MULT, 0.01)
-        vol_score = _clamp((vol_ratio - config.VOLUME_CONFIRM_MULT) / vol_span * 10, 0, 10)
-    else:
-        vol_score = _clamp(vol_ratio / 2.0 * 10, 0, 10)
-    reasons.append(f"Volume {vol_score:.0f}/10 ({vol_ratio:.1f}x recent average)")
+    def candidates(self, day):
+        ev = _od_events(day, config.OD_K)
+        return [ev] if ev and day.vix > config.VIX_GATE else []
 
-    rsi_edge = (last["RSI"] - 50) if direction == "bullish" else (50 - last["RSI"])
-    momentum_score = _clamp(rsi_edge / 25 * 10, 0, 10)
-    reasons.append(f"Momentum {momentum_score:.0f}/10 (RSI {last['RSI']:.0f})")
 
-    if zone is not None:
-        touches_score = _clamp(zone.touches / 5 * 10, 0, 10)
-        clearance_atr = abs(last["Close"] - zone.level) / atr
-        clearance_score = _clamp(clearance_atr / 1.5 * 10, 0, 10)
-        structure_score = (touches_score + clearance_score) / 2
-        reasons.append(
-            f"Structure {structure_score:.0f}/10 ({zone.touches} touches on this zone, "
-            f"{clearance_atr:.1f}x ATR clearance from it)"
-        )
-    else:
-        if ema_fast is not None and vwap is not None and atr:
-            spread_atr = abs(ema_fast - vwap) / atr
-        else:
-            spread_atr = 0.0
-        spread_score = _clamp(spread_atr / 2.0 * 10, 0, 10)
+class OpeningDriveFailure(Rule):
+    name, tier = "od_failure", "A"
+    vix_side, last_m = "high", 270
 
-        full_stack = False
-        if ema_fast is not None and ema_slow is not None and vwap is not None:
-            if direction == "bullish":
-                full_stack = last["Close"] > ema_fast > ema_slow > vwap
+    def candidates(self, day):
+        od = OpeningDrive().candidates(day)
+        if not od:
+            return []
+        b0, s = od[0]
+        thr = day.op * (1 - s * config.ODF_MARGIN * day.atr)
+        for b in range(b0 + 1, min(bar_of(minutes(config.ODF_DEADLINE)), day.n - 1) + 1):
+            cl = day.C[b]
+            if (s > 0 and cl < thr) or (s < 0 and cl > thr):
+                return [(b, -s)]
+        return []
+
+
+F2_CHECKS = [minutes(f"{h}:{m:02d}") for h in range(11, 15) for m in (0, 30)]  # 11:00 .. 14:30
+
+
+def _regime(day, k, pos_min=0.75):
+    out = []
+    for m in F2_CHECKS:
+        b = bar_of(m)
+        if not day.has(b):
+            continue
+        rng = day.hi[b] - day.lo[b]
+        if not rng > 0:
+            continue
+        pos = (day.C[b] - day.lo[b]) / rng
+        mv = day.mv[b]
+        if mv >= k and pos >= pos_min:
+            out.append((b, 1))
+        elif mv <= -k and pos <= 1 - pos_min:
+            out.append((b, -1))
+    return out
+
+
+class TrendContinuation(Rule):
+    name, tier = "trend_continuation", "B"
+    vix_side, last_m = "high", 300
+
+    def candidates(self, day):
+        if not day.vix > config.VIX_GATE:
+            return []
+        od = OpeningDrive().candidates(day)
+        od_dir = od[0][1] if od else 0
+        return [(b, s) for b, s in _regime(day, config.F2_K) if s != od_dir]
+
+
+class TrendContLowVix(Rule):
+    name, tier = "trend_cont_lowvix", "C"
+    vix_side, last_m = "low", 300
+
+    def candidates(self, day):
+        return _regime(day, 0.75) if day.vix <= config.VIX_GATE else []
+
+
+class OpeningDriveLowVix(Rule):
+    name, tier = "od_lowvix", "C"
+    vix_side, last_m = "low", 60
+
+    def candidates(self, day):
+        ev = _od_events(day, config.OD_K)
+        return [ev] if ev and day.vix <= config.VIX_GATE else []
+
+
+class Pullback(Rule):
+    name, tier = "pullback", "C"
+    vix_side, last_m = "high", 330
+
+    def candidates(self, day, k=0.5, depth=0.25):
+        if not day.vix > config.VIX_GATE:
+            return []
+        out, last = [], -99
+        a = day.atr * day.op
+        H, L, C, O = day.H, day.L, day.C, day.O
+        for b in range(bar_of(60), min(bar_of(330), day.n - 1) + 1):
+            mv = day.mv[b]
+            if not np.isfinite(mv) or abs(mv) < k:
+                continue
+            if mv > 0:
+                j = int(np.nanargmax(H[:b]))
+                ext = H[j]
+                pb = ext - np.nanmin(L[j:b])
+                ok = pb >= depth * a and C[b] > H[b - 1] and C[b] > O[b] and C[b] < ext
+                s = 1
             else:
-                full_stack = last["Close"] < ema_fast < ema_slow < vwap
-
-        # A signal that only clears the soft directional floor (see
-        # detect_signals) but hasn't got the full EMA/VWAP stack lined up
-        # yet is a real lean, just an early/unconfirmed one -- halve the
-        # spread-based score rather than zeroing it out.
-        structure_score = spread_score if full_stack else spread_score * 0.5
-        reasons.append(
-            f"Structure {structure_score:.0f}/10 (EMA{config.EMA_FAST}/VWAP spread {spread_atr:.1f}x ATR, "
-            + ("full EMA/VWAP stack confirmed)" if full_stack else "partial stack only)")
-        )
-
-    overall = int(round(_clamp((vol_score + momentum_score + structure_score) / 3, 0, 10)))
-    return overall, reasons
+                j = int(np.nanargmin(L[:b]))
+                ext = L[j]
+                pb = np.nanmax(H[j:b]) - ext
+                ok = pb >= depth * a and C[b] < L[b - 1] and C[b] < O[b] and C[b] > ext
+                s = -1
+            if ok and b - last > 1:
+                out.append((b, s))
+                last = b
+        return out
 
 
-def detect_signals(df, zones: list[Zone]) -> list[Signal]:
-    if len(df) < max(config.EMA_SLOW, config.RSI_LEN, config.ATR_LEN) + 2:
+class PMBreak(Rule):
+    name, tier = "pm_break", "C"
+    vix_side, last_m = "high", 360
+
+    def candidates(self, day):
+        br = bar_of(270)
+        if not day.vix > config.VIX_GATE or not day.has(br):
+            return []
+        mv = day.mv[br]
+        if abs(mv) < 0.5:
+            return []
+        tdir = 1 if mv > 0 else -1
+        hi, lo = day.hi[br], day.lo[br]
+        for b in range(bar_of(275), min(bar_of(360), day.n - 1) + 1):
+            cl = day.C[b]
+            s = 1 if cl > hi else (-1 if cl < lo else 0)
+            if s:
+                return [(b, s)] if s == tdir else []
         return []
 
-    last = df.iloc[-1]
-    prev = df.iloc[-2]
-    atr = last["ATR"]
-    if not atr or atr != atr:  # NaN check
-        return []
 
-    signals: list[Signal] = []
-    vol_ratio = last["Volume"] / (last["VolAvg"] or 1)
-    vol_ok = vol_ratio >= config.VOLUME_CONFIRM_MULT
-
-    # --- Zone-based: bounce / breakout ------------------------------------
-    touch_dist = atr * config.ZONE_TOUCH_ATR_MULT
-    breakout_dist = atr * config.BREAKOUT_ATR_MULT
-
-    for zone in zones:
-        was_near = abs(prev["Close"] - zone.level) <= touch_dist or (
-            prev["Low"] <= zone.level <= prev["High"]
-        )
-        dist_now = last["Close"] - zone.level
-
-        # Bullish bounce: was near/at the zone, closed back above it,
-        # RSI turning up, volume confirms.
-        if was_near and dist_now > 0 and last["Close"] > last["Open"] and vol_ok and last["RSI"] > prev["RSI"]:
-            conviction, conviction_reasons = _score_conviction("bullish", last, atr, zone, vol_ratio)
-            signals.append(Signal(
-                kind="bounce", direction="bullish", price=float(last["Close"]), zone=zone,
-                reasons=[
-                    f"Price tested {zone.label()} near {zone.level:.2f} and closed back above it",
-                    f"RSI rising ({prev['RSI']:.0f} -> {last['RSI']:.0f})",
-                    f"Volume {vol_ratio:.1f}x recent average",
-                ],
-                conviction=conviction, conviction_reasons=conviction_reasons,
-            ))
-
-        # Bearish rejection at the zone (mirror case).
-        if was_near and dist_now < 0 and last["Close"] < last["Open"] and vol_ok and last["RSI"] < prev["RSI"]:
-            conviction, conviction_reasons = _score_conviction("bearish", last, atr, zone, vol_ratio)
-            signals.append(Signal(
-                kind="bounce", direction="bearish", price=float(last["Close"]), zone=zone,
-                reasons=[
-                    f"Price tested {zone.label()} near {zone.level:.2f} and was rejected",
-                    f"RSI falling ({prev['RSI']:.0f} -> {last['RSI']:.0f})",
-                    f"Volume {vol_ratio:.1f}x recent average",
-                ],
-                conviction=conviction, conviction_reasons=conviction_reasons,
-            ))
-
-        # Bullish breakout: previously below/at the zone, now closes well
-        # above it with volume.
-        if prev["Close"] <= zone.level + touch_dist and dist_now > breakout_dist and vol_ok:
-            conviction, conviction_reasons = _score_conviction("bullish", last, atr, zone, vol_ratio)
-            signals.append(Signal(
-                kind="breakout", direction="bullish", price=float(last["Close"]), zone=zone,
-                reasons=[
-                    f"Closed above {zone.label()} ({zone.level:.2f}) by more than {breakout_dist:.2f} (ATR-scaled)",
-                    f"Volume {vol_ratio:.1f}x recent average",
-                ],
-                conviction=conviction, conviction_reasons=conviction_reasons,
-            ))
-
-        # Bearish breakdown (mirror case).
-        if prev["Close"] >= zone.level - touch_dist and dist_now < -breakout_dist and vol_ok:
-            conviction, conviction_reasons = _score_conviction("bearish", last, atr, zone, vol_ratio)
-            signals.append(Signal(
-                kind="breakout", direction="bearish", price=float(last["Close"]), zone=zone,
-                reasons=[
-                    f"Closed below {zone.label()} ({zone.level:.2f}) by more than {breakout_dist:.2f} (ATR-scaled)",
-                    f"Volume {vol_ratio:.1f}x recent average",
-                ],
-                conviction=conviction, conviction_reasons=conviction_reasons,
-            ))
-
-    # --- Trend continuation (no zone required) -----------------------------
-    # Only a soft directional floor is required for a trend signal to fire
-    # at all: price on the right side of the fast EMA, RSI agreeing. This
-    # used to also hard-require the full EMA-fast/EMA-slow/VWAP stack, a
-    # tighter 50-75/25-50 RSI band, and above-average volume -- all real,
-    # useful confirmations, but requiring every one of them simultaneously
-    # meant a lot of genuine, tradeable directional drift (steady but
-    # light-volume, or not yet fully stacked) produced silence instead of
-    # a signal. Those checks now feed the conviction score instead (see
-    # _score_conviction) -- a fresh/partial lean still gets reported, just
-    # as a lower-conviction alert, while a fully-confirmed setup like the
-    # old rule required still scores at the top of the range.
-    ema_fast_col, ema_slow_col = f"EMA{config.EMA_FAST}", f"EMA{config.EMA_SLOW}"
-    ema_fast, ema_slow, vwap = last[ema_fast_col], last[ema_slow_col], last["VWAP"]
-
-    if last["Close"] > ema_fast and last["RSI"] > 50:
-        conviction, conviction_reasons = _score_conviction(
-            "bullish", last, atr, None, vol_ratio, ema_fast=ema_fast, ema_slow=ema_slow, vwap=vwap,
-        )
-        signals.append(Signal(
-            kind="trend", direction="bullish", price=float(last["Close"]), zone=None,
-            reasons=[
-                f"Price above EMA{config.EMA_FAST} ({ema_fast:.2f})",
-                f"RSI on the bullish side of 50 ({last['RSI']:.0f})",
-                f"Volume {vol_ratio:.1f}x recent average",
-            ],
-            conviction=conviction, conviction_reasons=conviction_reasons,
-        ))
-
-    if last["Close"] < ema_fast and last["RSI"] < 50:
-        conviction, conviction_reasons = _score_conviction(
-            "bearish", last, atr, None, vol_ratio, ema_fast=ema_fast, ema_slow=ema_slow, vwap=vwap,
-        )
-        signals.append(Signal(
-            kind="trend", direction="bearish", price=float(last["Close"]), zone=None,
-            reasons=[
-                f"Price below EMA{config.EMA_FAST} ({ema_fast:.2f})",
-                f"RSI on the bearish side of 50 ({last['RSI']:.0f})",
-                f"Volume {vol_ratio:.1f}x recent average",
-            ],
-            conviction=conviction, conviction_reasons=conviction_reasons,
-        ))
-
-    if config.HTF_FILTER_ENABLED and signals:
-        signals = _apply_htf_filter(signals, htf_trend(df))
-
-    for s in signals:
-        s.timestamp = last.name
-
-    return _collapse_same_bar_duplicates(signals)
-
-
-def _apply_htf_filter(signals: list[Signal], htf: str) -> list[Signal]:
-    """Drops signals whose direction disagrees with the higher-timeframe
-    trend -- but only for the kinds listed in config.HTF_FILTER_KINDS
-    (trend-following signals by default; see config.py for why bounce is
-    deliberately excluded). Signals of other kinds pass through untouched.
-    A "neutral" htf reading (no clean trend, or not enough higher-timeframe
-    history yet) never filters anything -- there's nothing confident to
-    disagree with."""
-    if htf == "neutral":
-        return signals
-    survivors = []
-    for s in signals:
-        if s.kind not in config.HTF_FILTER_KINDS:
-            survivors.append(s)
-        elif s.direction == htf:
-            s.reasons.append(f"{config.HTF_RESAMPLE_MINUTES}m trend agrees ({htf})")
-            survivors.append(s)
-    return survivors
-
-
-def _collapse_same_bar_duplicates(signals: list[Signal]) -> list[Signal]:
-    """Multiple zones can get crossed at once -- most commonly at a gap
-    open, where price leaps past several merged levels in a single bar --
-    which would otherwise fire one near-identical signal per zone (seen in
-    practice: 10+ near-simultaneous "breakout" alerts for what is really
-    one gap event). Keep only the most representative signal per
-    (kind, direction): highest conviction first (it's the most informative
-    single alert to send), tied broken by the zone with the most confirming
-    touches, then by proximity to price. Trend signals have no zone and
-    can't collide this way, so they pass through untouched."""
-    best: dict[tuple[str, str], Signal] = {}
-    for s in signals:
-        key = (s.kind, s.direction)
-        current = best.get(key)
-        if current is None:
-            best[key] = s
+def _level_cross(day, levels, hold=2, first_m=30, last_m=330):
+    out = []
+    C = day.C
+    for lv, only in levels:
+        if not np.isfinite(lv):
             continue
-        if s.conviction != current.conviction:
-            if s.conviction > current.conviction:
-                best[key] = s
+        for x in range(1, bar_of(last_m) - hold + 1):
+            bd = x + hold
+            if bd > day.n - 1:
+                break
+            if 5 * (bd + 1) < first_m:
+                continue
+            prev, cur = C[x - 1], C[x]
+            s = 1 if (prev <= lv < cur) else (-1 if (prev >= lv > cur) else 0)
+            if s == 0 or (only and s != only):
+                continue
+            seg = C[x + 1:bd + 1]
+            held = np.all(seg > lv) if s > 0 else np.all(seg < lv)
+            if held:
+                out.append((bd, s))
+                break
+    return out
+
+
+def _aligned(day, b, s):
+    return np.sign(day.mv[b]) == s
+
+
+class PDHLReclaim(Rule):
+    name, tier = "pdhl_reclaim", "C"
+    vix_side, last_m = None, 330
+
+    def candidates(self, day):
+        ev = _level_cross(day, [(day.ctx.prev_high, 1), (day.ctx.prev_low, -1)])
+        return [(b, s) for b, s in ev if not _aligned(day, b, s)]
+
+
+class RoundLevel(Rule):
+    name, tier = "round_level", "C"
+    vix_side, last_m = None, 330
+
+    def candidates(self, day):
+        # $2.50 SPY levels (R3 applied SPX's 25 to SPY by mistake). Index-scale prices
+        # (> 2000: SPX, or the SPX CFD used for long backtests) use 10x the step = SPX 25.
+        step = config.ROUND_STEP * (10 if day.op > 2000 else 1)
+        q0, q1 = int(np.floor(day.op * 0.97 / step)), int(np.ceil(day.op * 1.03 / step))
+        ev = _level_cross(day, [(step * q, 0) for q in range(q0, q1 + 1)])
+        return [(b, s) for b, s in ev if (not _aligned(day, b, s)) or day.vix <= config.VIX_GATE]
+
+
+class IBFade(Rule):
+    name, tier = "ib_fade", "C"
+    vix_side, last_m = None, 330
+
+    def candidates(self, day, ibw=0.5, within=3):
+        ib = bar_of(60)
+        if not day.has(ib):
+            return []
+        hi, lo = day.hi[ib], day.lo[ib]
+        if (hi - lo) > ibw * day.atr * day.op:
+            return []
+        out, fired = [], {1: False, -1: False}
+        for b in range(bar_of(65), min(bar_of(330), day.n - 1) + 1):
+            cl = day.C[b]
+            past = day.C[max(ib + 1, b - within):b]
+            if len(past) == 0 or not (lo <= cl <= hi):
+                continue
+            if (past > hi).any() and not fired[-1]:
+                fired[-1] = True
+                if _aligned(day, b, -1):
+                    out.append((b, -1))
+            elif (past < lo).any() and not fired[1]:
+                fired[1] = True
+                if _aligned(day, b, 1):
+                    out.append((b, 1))
+        return out
+
+
+RULES = {r.name: r for r in (OpeningDrive, OpeningDriveFailure, TrendContinuation, TrendContLowVix,
+                             OpeningDriveLowVix, Pullback, PMBreak, PDHLReclaim, RoundLevel, IBFade)}
+
+
+def active_rules() -> list:
+    unknown = [n for n in config.SIGNALS if n not in RULES]
+    if unknown:
+        raise ValueError(f"unknown rule(s) in SIGNALS: {unknown}; known: {sorted(RULES)}")
+    rules = [RULES[n]() for n in config.SIGNALS]
+    if not config.TIER_C_ENABLED:
+        rules = [r for r in rules if r.tier != "C"]
+    return rules
+
+
+# ---------------------------------------------------------------- alerts ---
+@dataclass
+class Alert:
+    kind: str                 # rule name
+    direction: str            # "bullish" | "bearish"
+    timestamp: pd.Timestamp   # START of the 5-minute bar the decision was made on
+    price: float              # that bar's close
+    open_price: float         # today's 09:30 open
+    atr_pct: float
+    vix_prev: float
+    move_pct: float           # (close / open - 1) in %
+    grade: str = "C"          # tier: A / B / C
+    reasons: list = field(default_factory=list)
+
+    @property
+    def bar_close(self) -> pd.Timestamp:
+        return self.timestamp + BAR
+
+    @property
+    def sign(self) -> int:
+        return 1 if self.direction == "bullish" else -1
+
+    @property
+    def size_tier(self) -> str:
+        """Expected move SIZE from ATR14% (not confidence)."""
+        lo, hi = config.ATR_TIER_CUTS
+        return "LOW" if self.atr_pct < lo else ("MEDIUM" if self.atr_pct <= hi else "HIGH")
+
+
+def candidates_at(day: DayBars, rules, b: int) -> list:
+    """(rule, direction) candidates whose decision bar is b, highest tier first."""
+    out = []
+    for r in rules:
+        for bb, s in r.candidates(day):
+            if bb == b:
+                out.append((r, s))
+    return sorted(out, key=lambda x: TIER_RANK[x[0].tier])
+
+
+def combine(t: pd.Timestamp, cands: list, sent: list) -> list:
+    """Which candidates at bar-close time t may be sent, given today's sent alerts
+    (list of dicts with bar_close, direction, kind). Research s23_combined.combine()."""
+    out = []
+    sent = list(sent)
+    limit = t.normalize() + pd.Timedelta(minutes=9 * 60 + 30 + minutes(config.LAST_ALERT_TIME_ET))
+    for r, s in cands:
+        if t > limit or len(sent) >= config.MAX_ALERTS_PER_DAY:
             continue
-        cur_touches = current.zone.touches if current.zone else 0
-        new_touches = s.zone.touches if s.zone else 0
-        if new_touches > cur_touches:
-            best[key] = s
-        elif new_touches == cur_touches and s.zone and current.zone:
-            if abs(s.zone.level - s.price) < abs(current.zone.level - current.price):
-                best[key] = s
-    return list(best.values())
+        d = "bullish" if s > 0 else "bearish"
+        if any(pd.Timestamp(x["bar_close"]) == t and x["direction"] == d for x in sent):
+            continue
+        last_t = max((pd.Timestamp(x["bar_close"]) for x in sent), default=None)
+        if r.name != "od_failure" and last_t is not None and t - last_t < pd.Timedelta(
+                minutes=config.COOLDOWN_MINUTES):
+            continue
+        out.append((r, s))
+        sent.append({"bar_close": t.isoformat(), "direction": d, "kind": r.name})
+    return out
+
+
+def make_alert(day: DayBars, rule, b: int, s: int) -> Alert:
+    cl = float(day.C[b])
+    mv = cl / day.op - 1
+    return Alert(kind=rule.name, direction="bullish" if s > 0 else "bearish", timestamp=day.close_time(b) - BAR,
+                 price=cl, open_price=day.op, atr_pct=day.ctx.atr_pct, vix_prev=day.vix, move_pct=100 * mv,
+                 grade=rule.tier,
+                 reasons=[f"{rule.name}: {100 * mv:+.2f}% from the open ({mv / day.atr:+.2f} x ATR14 "
+                          f"{day.ctx.atr_pct:.2f}%), prior VIX {day.vix:.1f}"])

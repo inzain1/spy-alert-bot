@@ -1,88 +1,240 @@
 # SPY Alert Bot
 
-A small, free-to-run bot that watches SPY intraday price action, detects
-support/resistance zones and a handful of rule-based entry signals, and
-pushes an alert to Discord when one fires. Built to support your own
-manual trading decisions -- it does not place trades, and it does not
-use options-specific data (see "Upgrading the data feed" below).
+A free bot that posts a few "SPY is moving" notes per day to Discord, for 0DTE options
+traders. It runs on GitHub Actions and reads free Yahoo Finance data. It does not place
+trades and does not read option chains. Each alert says which way SPY is moving, how far
+it is from the open, which rule fired, and the **move size** (LOW / MEDIUM / HIGH): how
+big SPY's swings have typically been in the next 60 minutes at that volatility level.
+It does **not** predict direction: in a one-shot out-of-sample test (2025-26) no rule beat
+a coin flip on direction (see "Out-of-sample result").
 
-## What it actually does
+The rules were chosen in research on 2011-2024 data (SPX CFD 1-minute bars, plus
+real SPY bars for 2016-2024) and frozen before the 2025-26 holdout. That holdout has
+now been used once and is spent: do not tune the rules on 2025+ data.
 
-Every cycle (default: every 5 minutes during market hours) it:
+## What the alerts mean
 
-1. Pulls the last few days of 5-minute SPY bars from Yahoo Finance (free, via `yfinance`).
-2. Computes VWAP, EMA9/EMA20, RSI(14), and ATR(14).
-3. Builds support/resistance **zones** from swing highs/lows, the prior day's high/low/close, and today's opening-range high/low -- nearby levels get merged so you don't get five alerts for one area.
-4. Checks the latest bar against three signal types:
-   - **Bounce** -- price tested a zone and reversed, confirmed by RSI turning and above-average volume.
-   - **Breakout** -- price closed decisively through a zone with volume.
-   - **Trend** -- price/EMA9/EMA20/VWAP are stacked in one direction with RSI confirming (works even without a nearby zone).
-5. Sends any new signal to Discord as an embed showing the price, the zone, and exactly which conditions fired -- and logs it to `alerts_log.csv`.
-6. Applies a cooldown (default 20 min) per zone+direction so it doesn't spam you every 5 minutes while price sits at the same level.
+**Move size** is the strength mark. It comes from ATR14% (the mean daily true range of the
+last 14 sessions, as % of price): LOW is under 1.1%/day, MEDIUM 1.1-1.5%, HIGH over 1.5%.
+It says how big the swings are likely to be, in both directions. It is not confidence in
+the direction. Mean high-to-low range over the 60 minutes after an alert, as % of price:
 
-Every alert tells you *why* it fired. If you don't understand or don't trust a rule, change it -- the logic is short and in plain Python (`signals.py`), not a black box.
+| move size | ATR14%/day | 60-min range, 2022-24 (SPX CFD replay) | 60-min range, 2025-26 holdout (real SPY) |
+|---|---|---|---|
+| LOW | < 1.1 | 0.34% (n 500) | 0.33% (n 497) |
+| MEDIUM | 1.1-1.5 | 0.45% (n 264) | 0.49% (n 270) |
+| HIGH | > 1.5 | 0.68% (n 423) | 0.78% (n 177) |
+
+The tier cuts were pre-registered; the holdout only checked them. They ordered the
+realized range in both periods.
+
+**Rules.** Each alert names the rule that fired. The rules come in three internal
+families (A, B, C). The family decides which rule wins when two fire on the same bar; it is
+not a strength ranking. Direction record against a coin flip at the same minute ("+0.3%
+touched before -0.3%, by the close", in percentage points):
+
+| family | rules | 2022-24 research (SPX CFD; real SPY) | 2025-26 holdout (real SPY, one shot) |
+|---|---|---|---|
+| A | opening drive (10:00/10:30), opening-drive failure (reversal, to 14:00) | +8.8 (SE 4.1); +4.3 | **-2.4** (SE 3.9) |
+| B | trend-day continuation (11:00-14:30) | +5.3 (SE 3.4); +7.1 | **-4.8** (SE 3.3) |
+| C | 7 smaller setups (round levels, prior-day high/low, pullbacks, ...) | +0.8 (SE 1.9); +1.1 | **-2.3** (SE 2.0) |
+
+The research numbers did not hold up: out of sample every family was at or below a coin
+flip. About 130 rule variants were tried on 2022-24, so those numbers were inflated by
+selection.
+
+- **Opening drive (A).** At the 10:00 bar close (else 10:30), SPY has moved at least
+  0.35 x ATR14% from the 09:30 open. It needs the prior VIX close above 15; at or below
+  15 the same setup is a family C rule.
+- **Opening-drive failure (A).** After an opening-drive alert, the first 5-minute close
+  back through the open by 0.15 x ATR, up to 14:00. Rare (about one session in 30).
+- **Trend continuation (B).** On a day with prior VIX above 15, at 11:00, 11:30, ...
+  14:30, SPY is at least 0.5 ATR from the open and in the outer quarter of the day's range.
+  It is skipped if it repeats an opening-drive alert in the same direction.
+- **Family C.** Seven smaller setups. They make up more than half of the alerts. Turn
+  them off with `TIER_C_ENABLED=false` (repo variable or env).
+
+**Limits.** At most 4 alerts a day and at least 30 minutes between alerts (the
+failure reversal is exempt). Nothing about a bar after 15:30. In the 2025-26 holdout the
+bot sent 1.97 alerts per session (0.81 of them family A/B); with `TIER_C_ENABLED=false` it
+sent 0.91 (a few more A/B alerts get through when C alerts no longer take the cooldown).
+Trend days often hit the cap; quiet days get nothing. Low-VIX days (prior close of 15 or
+less) get family C only.
+
+**0DTE reality check.** An approximate Black-Scholes estimate of a 0DTE at-the-money
+option (IV = prior VIX close, $0.02 spread) lost money on average for every rule family.
+Read the alerts as "SPY is moving, and this is how big moves are today", not as "buy 0DTE
+premium now".
+
+Example alerts. These are rendered by the real `alerts.format_message` from three
+2025-26 holdout alerts, one per move size
+(`.long-horizon/spy-alert-bot-upgrade/w4/render_examples.py`); the last line of each is
+the Discord embed footer:
+
+```
+**SPY moving DOWN | -0.68% from open | move size HIGH | Opening drive | 10:30 ET**
+Move: 581.89 at the 10:30 bar close, -0.68% from today's open 585.87 (-0.43 x ATR14)
+Move size: HIGH = ATR14 over 1.5%/day (today 1.58%). Prior VIX close 17.7.
+Typical next-60-min range (high minus low), LOW/MEDIUM/HIGH: 0.34/0.45/0.68% before 2025 (2022-24 replay, SPX CFD); 0.33/0.49/0.78% in 2025-26 (real SPY). Both ways; not a direction call.
+Rule: Opening drive (family A). SPY moved down from the open into 10:30 by at least 0.35 x ATR14.
+Watch: a close back through today's open by 0.15 ATR before 14:00 sends a reversal alert.
+No direction edge out of sample (2025-26): this describes the move, it does not predict it. These alerts did no better than a coin flip at the same minute.
+0DTE reality check: a rough at-the-money 0DTE option estimate (Black-Scholes, IV = VIX) lost money on average for every rule family; premium decay and the spread ate it.
+[footer] Not financial advice. Rule: opening_drive: -0.68% from the open (-0.43 x ATR14 1.58%), prior VIX 17.7
+
+**SPY moving DOWN | -0.83% from open | move size MEDIUM | Trend-day continuation | 12:30 ET**
+Move: 584.49 at the 12:30 bar close, -0.83% from today's open 589.38 (-0.64 x ATR14)
+Move size: MEDIUM = ATR14 1.1-1.5%/day (today 1.30%). Prior VIX close 17.4.
+Typical next-60-min range (high minus low), LOW/MEDIUM/HIGH: 0.34/0.45/0.68% before 2025 (2022-24 replay, SPX CFD); 0.33/0.49/0.78% in 2025-26 (real SPY). Both ways; not a direction call.
+Rule: Trend-day continuation (family B). Trend day: SPY is at least 0.5 x ATR14 from the open and near the low of its range.
+No direction edge out of sample (2025-26): this describes the move, it does not predict it. These alerts did no better than a coin flip at the same minute.
+0DTE reality check: a rough at-the-money 0DTE option estimate (Black-Scholes, IV = VIX) lost money on average for every rule family; premium decay and the spread ate it.
+[footer] Not financial advice. Rule: trend_continuation: -0.83% from the open (-0.64 x ATR14 1.30%), prior VIX 17.4
+
+**SPY moving DOWN | +0.51% from open | move size LOW | Round-number level cross | 10:55 ET**
+Move: 602.31 at the 10:55 bar close, +0.51% from today's open 599.25 (+0.47 x ATR14)
+Move size: LOW = ATR14 under 1.1%/day (today 1.09%). Prior VIX close 16.0.
+Typical next-60-min range (high minus low), LOW/MEDIUM/HIGH: 0.34/0.45/0.68% before 2025 (2022-24 replay, SPX CFD); 0.33/0.49/0.78% in 2025-26 (real SPY). Both ways; not a direction call.
+Rule: Round-number level cross (family C)
+No direction edge out of sample (2025-26): this describes the move, it does not predict it. These alerts did no better than a coin flip at the same minute.
+0DTE reality check: a rough at-the-money 0DTE option estimate (Black-Scholes, IV = VIX) lost money on average for every rule family; premium decay and the spread ate it.
+[footer] Not financial advice. Rule: round_level: +0.51% from the open (+0.47 x ATR14 1.09%), prior VIX 16.0
+```
+
+## How it runs (GitHub Actions)
+
+The repo is public, so Actions minutes are free. GitHub's own schedule fires too
+rarely on this repo for short intervals, so the default is a self-restarting loop.
+All run models call the same code (`main.py`, one check = `main.run_once`).
+
+- **Loop mode (default, `.github/workflows/spy_bot.yml`).**
+  - One run stays alive for up to ~5h40m. It checks 20 s and 50 s after every
+    5-minute bar close from 10:00 to 15:30 ET (`gate.py --next-check`). Yahoo's
+    5-minute data runs ~20 s behind; a bar still missing at +20 s is decided at
+    +50 s. A bar that was already decided is never decided again.
+  - When the ~5h40m are used up, the run saves its state and starts the next run
+    (`gh workflow run`), but only if `gate.py` said checks are left today, and never on
+    a weekend (ET). When no check can alert any more today (after 15:30, a half day's
+    13:00 close, holidays, weekends), the run ends without starting another.
+  - If `gate.py` fails, that run falls back to checking every 5 minutes (`main.py`
+    still refuses to alert outside the session) and does not start a next run.
+  - A backup schedule (hourly, 13:17-20:17 UTC on weekdays, both DST offsets) starts
+    the chain each morning and restarts it if a run ever breaks. A run that starts
+    before 10:00 ET sleeps until the first check.
+  - Only one checker: while an older run is in progress or queued, a new run waits up
+    to 3 minutes (so a finishing run can hand over), then exits.
+  - Bars that closed more than 10 minutes ago are skipped, so it never sends a stale
+    alert.
+  - Cost: free on a public repo; about 6-8 runner hours per trading day.
+- **Budget cron mode (archived, `archive/workflows/spy_bot_budget_cron.yml`).** Short
+  cron checks every 10 minutes, for a PRIVATE repo's 2,000 free minutes a month
+  (~770 minutes a month). In a replay on 2022-2024 CFD data, GitHub's random lateness
+  (0-10 minutes) and 10% dropped runs cut its direction record from +2.6 points over a
+  coin flip to +0.1, which is one reason the loop is the default.
+- **Fast mode (optional, `.github/workflows/spy_bot_fast.yml`).** One job per day that
+  sleeps until each bar closes. Superseded by the loop; kept as an alternative.
+
+**State.** The day's state lives in the Actions cache, not in git. It records which
+bars were decided and which alerts were sent, so a re-run never re-sends. Each run
+restores it at the start and saves it at the end, before the next run starts, and
+`main.py` writes it to disk before every Discord post. The alert log
+(`alerts_log.csv`) is committed at most once per run, only if it has new rows. If the
+cache is ever evicted, the next run only sees fresh bars (10-minute limit), so at
+worst one alert can repeat.
+
+**Safety.**
+- No alerts on weekends, NYSE holidays, outside regular hours, or after a half
+  day's 13:00 close.
+- No alerts from a failed, empty or stale Yahoo response (5-minute bars, SPY daily or
+  ^VIX daily).
+- No alerts about an old bar, and only bars that have closed are used.
+
+Tests for all of these are in `test_must_fail.py`.
 
 ## Setup
 
-### 1. Create a Discord webhook
-In your Discord server: Server Settings -> Integrations -> Webhooks -> New Webhook. Pick the channel you want alerts in, copy the **Webhook URL**.
+1. Create a Discord webhook (Server Settings -> Integrations -> Webhooks) and add it
+   as the repo secret `DISCORD_WEBHOOK_URL`.
+2. Push the repo; the loop workflow starts on its backup schedule. Actions -> "SPY
+   alert bot" -> Run workflow starts it by hand.
 
-### 2. Put this in a GitHub repo
-```
-git init
-git add .
-git commit -m "SPY alert bot"
-git remote add origin <your-repo-url>
-git push -u origin main
-```
+Try it locally without posting anything. Replay a past day on a simulated clock; the
+exact Discord text is printed:
 
-### 3. Add the webhook as a repo secret
-Repo -> Settings -> Secrets and variables -> Actions -> New repository secret:
-- Name: `DISCORD_WEBHOOK_URL`
-- Value: the URL from step 1
-
-### 4. That's it
-`.github/workflows/spy_bot.yml` runs automatically every 5 minutes during market hours, for free, on GitHub's infrastructure -- no server for you to run or pay for. You can also trigger a run manually from the repo's Actions tab (`workflow_dispatch`).
-
-### Running locally (optional, for testing)
 ```
 pip install -r requirements.txt
-export DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/..."
-python main.py --force-off-hours   # bypasses the market-hours check for testing
+python main.py --dry-run-at "2026-12-08 09:31"            # loop-mode checks, Yahoo data (last 60 days)
+python main.py --dry-run-at "2026-12-08 09:31" --fast     # fast mode
+python main.py --dry-run-at "2026-12-08 09:31" --offline  # use the local bar store
 ```
 
-## Tuning the signals
+## Adding or changing rules
 
-Everything is a knob in `config.py` (or an env var of the same name), e.g.:
+Rules live in `signals.py` as small classes. Each has a `name`, a `tier` and a
+`candidates(day)` method that returns `(bar index, direction)` pairs. It may use only
+bars up to that index. `config.SIGNALS` lists the active rules by name. A new rule is
+one class plus one entry in `RULES`. Re-check any change with the replay benchmark
+before trusting it, on data the rules were not chosen on, and score it against a coin
+flip at the same minute (raw hit rates mostly measure volatility).
 
-- `SWING_STRENGTH` -- higher = fewer, more significant support/resistance levels.
-- `VOLUME_CONFIRM_MULT` -- how much above-average volume is required to confirm a signal. Lower it if you're getting too few alerts, raise it if you're getting too many low-quality ones.
-- `COOLDOWN_MINUTES` -- how long before the same zone can alert again.
-- `INTERVAL` -- bar size. 5m is a reasonable default; 1m is noisier but yfinance only keeps ~7 days of 1m history vs ~60 days of 5m.
+## Replay benchmark (old vs new, same data)
 
-Start by running it for a week against your own judgment: does a "bullish bounce" alert actually line up with places you'd have taken the trade yourself? Adjust the thresholds from there rather than trusting the defaults blindly.
+`replay.py` runs any git version of the bot through its real code path. It uses
+simulated time, point-in-time Yahoo-style data, the version's own cron schedule and
+a fake Discord sender. It then scores every alert.
 
-## Important limitations -- read this
+```
+python replay.py compare --name my_run --holdout \
+    --configs baseline=main:persist:loop candidate=WORKTREE:persist:loop
+```
 
-- **This is not financial advice, and it is not a signal service you should trade blindly off of.** It's a rules-based assistant meant to reduce the "trading blind" feeling by surfacing levels and reactions you might otherwise miss -- you still need to evaluate each alert yourself before acting.
-- **No options data.** SPY's underlying price is free; live option chains, Greeks, implied volatility, and open interest are not. Alerts give you a directional bias (calls vs. puts) but do *not* pick a strike or expiry -- you need to check the actual option chain (spread width, IV, OI) before entering anything. See below for how to add this.
-- **yfinance is unofficial.** It scrapes Yahoo Finance rather than using a supported API, so it can occasionally break or rate-limit. `main.py` treats a failed fetch as "skip this cycle," not a crash, but don't rely on 100% uptime.
-- **No backtest yet.** These rules haven't been validated against historical outcomes -- treat v1 as a way to *see* signals and build a track record (the CSV log), not as a proven strategy. That's a natural next step once you've watched it for a while.
-- **Market holidays aren't handled.** The bot will just find no new bars and skip the cycle on a holiday, which is harmless but not "smart."
+- Report: `.replay_cache/export/my_run/report.md`.
+- What it reports:
+  - per period: DESIGN 2011-2021, VALIDATE 2022-2024, HOLDOUT 2025 onward;
+  - candidate minus baseline on the same sessions, with session-bootstrap CIs;
+  - hit/miss vs a coin flip, 60-minute and to-close moves;
+  - entry-delay sensitivity (0/1/5/10 min);
+  - an approximate 0DTE option P&L.
+- Lateness options: `--jitter-sec`, `--drop-frac` (GitHub's random lateness and
+  dropped scheduled runs).
+- Run models: `:loop` (default workflow; `--restart-gap-sec` = checks lost each time a
+  ~5h40m run hands over), `:budget` (archived cron), `:fast`.
+- Bot settings per config: `label=REF:persist:loop@TIER_C_ENABLED=false` replays
+  the family A+B-only variant.
+- The manual "SPY replay comparison" workflow runs the same thing on Actions and
+  uploads the report as an artifact.
 
-## Upgrading the data feed (when you're ready to go beyond price action)
+## Out-of-sample result (2025-01 to 2026-11, run once, 2026-12-11)
 
-To get real options-specific signals (IV rank/percentile, unusual options volume, Greeks-based entries, 0DTE-specific setups) you'll need a paid market data provider, since none of that is available for free with any real reliability. Reasonable options as of 2026, roughly cheapest to most complete:
-- **Tradier** -- brokerage + market data API, has a developer/sandbox tier.
-- **Polygon.io** -- options data add-on, real-time chains/Greeks on paid tiers.
-- **ThetaData** -- historical + real-time options data, built specifically for options (Greeks, IV surfaces).
-- **Alpaca** -- free real-time-ish equities data bundled with a brokerage account; options data is more limited.
+The rules were frozen before this test. Real SPY 1-minute bars (Alpaca SIP), 479 sessions,
+both bots replayed through their live code in the loop run model, old bot = `main`.
 
-Because `data.py` is the only place that talks to Yahoo Finance, swapping providers means rewriting `fetch_bars()` to call the new API and return the same `[Open, High, Low, Close, Volume]` DataFrame shape -- the indicator, signal, and alert code don't need to change.
+- **Fewer alerts:** 1.97 a session instead of 37 (0.77 false ones instead of 9.1), never
+  outside market hours, stale or repeated.
+- **No direction edge.** Against a coin flip at the same minute, the new alerts were
+  **-2.9 points** (SE 1.6): family A -2.4, B -4.8, C -2.3. The old bot was +0.6, so the new
+  bot is 3.5 points worse (95% CI -6.6 to -0.4). Its raw hit rate is higher (33% vs 27%),
+  but only because it fires on bigger moves, where a 0.3% touch either way is more likely.
+- **Move size works as a size label:** the next-60-min range rose with the tier, LOW
+  0.33%, MEDIUM 0.49%, HIGH 0.78%.
+- **0DTE option estimate:** negative for every family (-9% to -18% of the premium at a
+  60-minute exit).
+- The pre-registered test (raw hit rate, false alerts per session, move size) is met by
+  the letter, but it does not measure skill; on the skill measure the new bot fails.
+- Same picture with simulated GitHub restart gaps, and on the SPX CFD.
 
-## Natural next steps (deliberately not in v1)
+Treat the alerts as a quieter feed of "SPY is moving" notes, not as trade signals.
 
-- **Results tracking**: score each alert against what price did afterward (e.g., did it move N points in the signaled direction within X bars?) and post a running win-rate to Discord weekly. `alerts_log.csv` already has everything needed to build this.
-- **Multi-symbol**: loop `SYMBOL` over a watchlist instead of hardcoding SPY.
-- **Dashboard**: a small web app (e.g. built in Lovable, reading `alerts_log.csv`/a database) showing alert history, charts with the zones drawn on, and running accuracy stats -- more useful once there's real history to look at.
-- **Backtesting**: replay the same `indicators.py`/`signals.py` logic over historical data to see how the rules would have performed before trusting them live.
+## Limitations
+
+- **Not financial advice. No direction edge.** Out of sample (2025-26) no rule family
+  beat a coin flip on direction. The alert describes a move that is under way; it does
+  not predict the next one. The move-size tier says how big swings tend to be, both ways.
+- **No options data.** The bot gives no strike or contract. Check the chain (spread, IV)
+  yourself.
+- **yfinance is unofficial and can break, lag or freeze.** The bot then stays silent
+  rather than guess.
+- **The research mostly used the SPX CFD,** and its pre-2025 direction records were
+  inflated by trying many variants on the same years. Only the 2025-26 holdout on real
+  SPY is an honest test, and it is now spent; a forward log from December 2026 is the
+  next clean test.
