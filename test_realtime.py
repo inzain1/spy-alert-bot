@@ -98,3 +98,17 @@ def test_rejected_alpaca_key_warns_once_a_day(live, monkeypatch):
     for t in ("2026-11-24 10:00:08", "2026-11-24 10:01:08"):
         realtime.run_once(T(t))
     assert len(live) == 1 and "rejected the API key" in live[0]["content"]
+
+
+def test_exhaustion_at_the_high_fires_after_a_peak_on_fading_volume():
+    """Rally to a new high of the day on normal volume, volume dries up near the high,
+    then a bar closes below the last two lows -> one bearish exhaustion alert at that bar."""
+    n = 90
+    idx = pd.date_range(T("2026-11-24 09:30"), periods=n, freq="1min")
+    c = np.r_[np.linspace(600, 602, 60), [602.05, 602.1, 602.08, 602.12, 602.1, 602.09, 602.11, 602.1, 602.08, 602.1],
+              [601.7], np.full(n - 71, 601.6)]
+    o = np.r_[c[0], c[:-1]]
+    v = np.r_[np.full(60, 1000.0), np.full(10, 400.0), [900.0], np.full(n - 71, 800.0)]
+    bars = pd.DataFrame({"o": o, "h": np.maximum(o, c) + 0.01, "l": np.minimum(o, c) - 0.01, "c": c, "v": v}, index=idx)
+    tr = [x for x in rt_signals.triggers(bars, None, rt_signals.DEFAULT) if x[2].startswith("Exhaustion")]
+    assert tr == [(70, -1, "Exhaustion at the high")]

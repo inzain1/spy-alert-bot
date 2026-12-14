@@ -35,13 +35,15 @@ STALE_BARS = 3               # never post a trigger older than this many bars (m
 # often price then moved +0.2% in the alert's direction before -0.2% (a coin flip is 50%).
 HISTORY = {
     "Opening range breakout": (275, 55),
-    "Opening range breakdown": (261, 50),
-    "Broke above yesterday's high": (189, 46),
+    "Opening range breakdown": (259, 50),
+    "Broke above yesterday's high": (187, 45),
     "Broke below yesterday's low": (139, 55),
-    "Reclaimed VWAP": (40, 45),
-    "Lost VWAP": (46, 42),
-    "Volume surge": (351, 53),
-    "Fast move": (447, 53),
+    "Reclaimed VWAP": (38, 43),
+    "Lost VWAP": (44, 42),
+    "Volume surge": (343, 53),
+    "Fast move": (431, 53),
+    "Exhaustion at the high": (232, 52),
+    "Exhaustion at the low": (107, 54),
 }
 
 
@@ -172,6 +174,15 @@ def describe(kind: str, g, i: int, prev: dict | None, p: dict) -> str:
         ratio = v[i] / max(v[i - 20:i].mean(), 1)
         ch = (c[i] / g["o"].iat[i] - 1) * 100
         return f"1-minute volume {ratio:.1f}x the last 20 minutes' average, price {ch:+.2f}% in that minute."
+    if kind.startswith("Exhaustion"):
+        k = p.get("exh_look", 10)
+        v = g["v"].to_numpy()
+        fade = v[i - k:i].mean() / max(v[i - k - 20:i - k].mean(), 1) * 100
+        if "high" in kind:
+            return (f"New high of the day {g['h'].iloc[:i].max():.2f}, volume faded to {fade:.0f}% of normal "
+                    f"over the last {k} minutes, then this bar closed below the last two bars' lows.")
+        return (f"New low of the day {g['l'].iloc[:i].min():.2f}, volume faded to {fade:.0f}% of normal "
+                f"over the last {k} minutes, then this bar closed above the last two bars' highs.")
     if kind == "Fast move":
         return f"SPY moved {(c[i] / c[i - 5] - 1) * 100:+.2f}% in the last 5 minutes."
     return kind

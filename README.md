@@ -8,14 +8,15 @@ Discord the moment a bullish or bearish trigger fires, the way chart-alert tools
 | Trigger | Fires when a 1-minute bar closes... | 2025-26 hit rate |
 |---|---|---|
 | Opening range breakout / breakdown | above the first 15 minutes' high / below their low | 55% / 50% |
-| Broke above yesterday's high / below yesterday's low | through yesterday's high / low | 46% / 55% |
-| Reclaimed VWAP / Lost VWAP | back across VWAP after 15+ minutes on the other side | 45% / 42% |
+| Broke above yesterday's high / below yesterday's low | through yesterday's high / low | 45% / 55% |
+| Reclaimed VWAP / Lost VWAP | back across VWAP after 15+ minutes on the other side | 43% / 42% |
 | Volume surge | with 3x the last 20 minutes' volume and a strong bar | 53% |
 | Fast move | after SPY moved 0.3%+ in 5 minutes | 53% |
+| Exhaustion at the high / low | below the last two bars' lows (above their highs) right after a new high (low) of the day made on fading volume (last 10 minutes under 70% of the 20 before) | 52% / 54% |
 
 Hit rate = how often SPY then moved +0.2% in the alert's direction before 0.2% the other
 way (a coin flip is 50%), on Alpaca SPY 1-minute bars (2025 used to design, 2026 untouched
-until one final test). About **3.6 alerts a day**, on every trading day; overall 51.5%.
+until one final test). About **4.3 alerts a day**, on every trading day; overall 51.7%.
 Each alert shows its own number. It describes a move as it happens; it does not predict it.
 
 - Code: `rt_signals.py` (triggers, shared by live and backtest), `realtime.py` (live),
