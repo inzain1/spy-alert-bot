@@ -86,3 +86,15 @@ def test_missing_alpaca_key_warns_once_a_day(tmp_path, monkeypatch):
     for t in ("2026-11-24 10:00:08", "2026-11-24 10:01:08"):
         realtime.run_once(T(t))
     assert len(posted) == 1 and "Alpaca key is missing" in posted[0]["content"]
+
+
+def test_rejected_alpaca_key_warns_once_a_day(live, monkeypatch):
+    import requests
+
+    def reject(day):
+        r = requests.Response(); r.status_code = 401
+        raise requests.HTTPError("401 Unauthorized", response=r)
+    monkeypatch.setattr(realtime, "fetch_today", reject)
+    for t in ("2026-11-24 10:00:08", "2026-11-24 10:01:08"):
+        realtime.run_once(T(t))
+    assert len(live) == 1 and "rejected the API key" in live[0]["content"]
