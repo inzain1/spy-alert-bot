@@ -1,1 +1,26 @@
-[]
+[
+  {
+    "kind": "trend",
+    "direction": "bearish",
+    "entry_price": 702.3900146484375,
+    "entry_time": "2026-12-14 14:05:00-05:00",
+    "zone_label": null,
+    "atr_at_entry": 0.9987829083066049,
+    "target": 701.3912317401309,
+    "stop": 703.3887975567441,
+    "conviction": 2,
+    "filter_verdict": "FAIL"
+  },
+  {
+    "kind": "trend",
+    "direction": "bearish",
+    "entry_price": 702.3400268554688,
+    "entry_time": "2026-12-14 14:30:00-05:00",
+    "zone_label": null,
+    "atr_at_entry": 0.9046852645486396,
+    "target": 701.4353415909201,
+    "stop": 703.2447121200174,
+    "conviction": 3,
+    "filter_verdict": "FAIL"
+  }
+]
