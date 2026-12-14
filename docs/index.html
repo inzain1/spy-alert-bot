@@ -87,13 +87,18 @@
   <footer>
     Alerts come from the bot's log in the public repo
     <a href="https://github.com/inzain1/spy-alert-bot" style="color:var(--muted)">inzain1/spy-alert-bot</a>
-    and refresh every minute (GitHub can take a few minutes to show a new one).
+    and refresh every 20 seconds.
     Alerts describe moves as they happen; they do not predict them. Not financial advice.
   </footer>
 </div>
 
 <script>
-const LOG_URL = "https://raw.githubusercontent.com/inzain1/spy-alert-bot/main/alerts_log.csv";
+// GitHub's API returns the file fresh (raw.githubusercontent.com is cached for minutes).
+// The browser revalidates with an ETag, and unchanged answers (304) do not count
+// against GitHub's 60-requests-an-hour limit; the raw URL is the fallback.
+const API_URL = "https://api.github.com/repos/inzain1/spy-alert-bot/contents/alerts_log.csv?ref=main";
+const RAW_URL = "https://raw.githubusercontent.com/inzain1/spy-alert-bot/main/alerts_log.csv";
+const REFRESH_MS = 20000;
 const EARLIER_MAX = 100;
 
 function nyDate(d) {            // YYYY-MM-DD in New York time
@@ -132,7 +137,10 @@ function fill(el, items, showDate, emptyText) {
 async function load() {
   let alerts = [];
   try {
-    const r = await fetch(LOG_URL + "?t=" + Date.now(), { cache: "no-store" });
+    let r = await fetch(API_URL, { cache: "no-cache", headers: { Accept: "application/vnd.github.raw" } });
+    if (r.status !== 200 && r.status !== 404) {
+      r = await fetch(RAW_URL + "?t=" + Date.now(), { cache: "no-store" });
+    }
     if (r.ok) alerts = parseCsv(await r.text());
   } catch (e) { /* offline: keep showing the empty state */ }
   const today = nyDate(new Date());
@@ -148,7 +156,7 @@ async function load() {
     "Checked " + new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) + " (your time)";
 }
 load();
-setInterval(load, 60000);
+setInterval(load, REFRESH_MS);
 </script>
 </body>
 </html>
