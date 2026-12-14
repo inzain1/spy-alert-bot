@@ -13,7 +13,7 @@ import sys
 import numpy as np
 import pandas as pd
 
-from rt_signals import DEFAULT, combine, triggers
+from rt_signals import DEFAULT, combine, resolve, triggers
 
 ET = "America/New_York"
 # Alpaca SIP SPY 1-minute bars, monthly parquet files (see .long-horizon/.../data/holdout_alpaca)
@@ -38,24 +38,7 @@ def days(d):
 
 def race(g, i, d, x, horizon=60):
     """+1 if +x% (in direction d) is touched before -x%, 0 if -x first, 0.5 if neither."""
-    if i + 1 >= len(g):
-        return np.nan
-    entry = g["o"].iat[i + 1]
-    up, dn = entry * (1 + x), entry * (1 - x)
-    hh = g["h"].to_numpy()[i + 1:i + 1 + horizon]
-    ll = g["l"].to_numpy()[i + 1:i + 1 + horizon]
-    for a, b in zip(hh, ll):
-        hit_up, hit_dn = a >= up, b <= dn
-        if hit_up and hit_dn:
-            return 0.5
-        if hit_up:
-            return 1.0 if d > 0 else 0.0
-        if hit_dn:
-            return 1.0 if d < 0 else 0.0
-    return 0.5
-
-
-
+    return resolve(g, i, d, x, horizon, final=True)
 
 
 def evaluate(d, p, years):

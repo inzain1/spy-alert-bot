@@ -90,3 +90,29 @@ def combine(tr, p):
             continue
         keep.append((i, d, k)); last[d] = i
     return keep
+
+
+def resolve(g: pd.DataFrame, i: int, d: int, x: float = 0.002, horizon: int = 60, final: bool = True):
+    """Score an alert at bar i in direction d (the live score and the backtest use this):
+    from the next bar's open, 1.0 if price moves +x in the alert's direction before -x,
+    0.0 if -x comes first, 0.5 if both in one bar or neither within `horizon` bars.
+    With final=False it returns None while it is still undecided (fewer than `horizon`
+    bars after the alert and neither level touched); final=True scores the bars there are."""
+    if i + 1 >= len(g):
+        return None if not final else np.nan
+    entry = g["o"].iat[i + 1]
+    up, dn = entry * (1 + x), entry * (1 - x)
+    hh = g["h"].to_numpy()[i + 1:i + 1 + horizon]
+    ll = g["l"].to_numpy()[i + 1:i + 1 + horizon]
+    for a, b in zip(hh, ll):
+        hit_up, hit_dn = a >= up, b <= dn
+        if hit_up and hit_dn:
+            return 0.5
+        if hit_up:
+            return 1.0 if d > 0 else 0.0
+        if hit_dn:
+            return 1.0 if d < 0 else 0.0
+    if len(hh) < horizon and not final:
+        return None
+    return 0.5
+
