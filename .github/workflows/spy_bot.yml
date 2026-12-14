@@ -39,6 +39,7 @@ env:
   STATE_FILE: .bot_state/state.json
   RT_STATE_FILE: .bot_state/rt_state.json
   RT_LOG_FILE: .bot_state/rt_alerts_log.csv
+  RT_RESULTS_FILE: .bot_state/rt_results_log.csv
   LOG_FILE: .bot_state/rt_alerts_log.csv
   RUN_MINUTES: "340"
 
@@ -113,14 +114,19 @@ jobs:
           # right away, so the dashboard shows it about a minute later, not at the run's end.
           git config user.name "spy-alert-bot" || true
           git config user.email "actions@users.noreply.github.com" || true
+          merge_rows() {   # append rows of $1 (cached log) missing from $2 (committed log)
+            [ -s "$1" ] || return 0
+            [ -f "$2" ] || head -n 1 "$1" > "$2"
+            tail -n +2 "$1" | while IFS= read -r line; do
+              grep -qxF -- "$line" "$2" || printf '%s\n' "$line" >> "$2"
+            done
+            mkdir -p docs && cp "$2" "docs/$2"                       # the dashboard reads this copy
+            git add -f "$2" "docs/$2"
+          }
           publish() {
             [ -s "$RT_LOG_FILE" ] || return 0
-            [ -f alerts_log.csv ] || head -n 1 "$RT_LOG_FILE" > alerts_log.csv
-            tail -n +2 "$RT_LOG_FILE" | while IFS= read -r line; do
-              grep -qxF -- "$line" alerts_log.csv || printf '%s\n' "$line" >> alerts_log.csv
-            done
-            mkdir -p docs && cp alerts_log.csv docs/alerts_log.csv   # the dashboard reads this copy
-            git add -f alerts_log.csv docs/alerts_log.csv
+            merge_rows "$RT_LOG_FILE" alerts_log.csv
+            merge_rows "$RT_RESULTS_FILE" results_log.csv          # live score: win / loss / flat per alert
             git diff --cached --quiet && return 0
             git commit -q -m "Update alert log"      # no CI-skip marker: the GitHub Pages site must rebuild
             for attempt in 1 2 3; do
@@ -129,7 +135,8 @@ jobs:
             done
             echo "[loop] could not push the alert log (will retry after the next alert)"
           }
-          published=$(wc -l < "$RT_LOG_FILE" 2>/dev/null || echo 0)
+          lines() { cat "$RT_LOG_FILE" "$RT_RESULTS_FILE" 2>/dev/null | wc -l; }
+          published=$(lines)
           chain=false
           while :; do
             next=$(python3 realtime.py --next-check || echo error)
@@ -156,7 +163,7 @@ jobs:
             now=$(date +%s)
             if [ "$next" -gt "$now" ]; then sleep $(( next - now )); fi
             python realtime.py || echo "[loop] check failed, continuing"
-            n=$(wc -l < "$RT_LOG_FILE" 2>/dev/null || echo 0)
+            n=$(lines)
             if [ "$n" != "$published" ]; then publish || true; published=$n; fi
           done
           echo "chain=$chain" >> "$GITHUB_OUTPUT"
@@ -190,6 +197,15 @@ jobs:
           git config user.email "actions@users.noreply.github.com"
           mkdir -p docs && cp alerts_log.csv docs/alerts_log.csv
           git add -f alerts_log.csv docs/alerts_log.csv
+          res="${RT_RESULTS_FILE:-}"
+          if [ -n "$res" ] && [ -s "$res" ]; then
+            [ -f results_log.csv ] || head -n 1 "$res" > results_log.csv
+            tail -n +2 "$res" | while IFS= read -r line; do
+              grep -qxF -- "$line" results_log.csv || printf '%s\n' "$line" >> results_log.csv
+            done
+            cp results_log.csv docs/results_log.csv
+            git add -f results_log.csv docs/results_log.csv
+          fi
           if git diff --cached --quiet; then
             echo "No new alerts to commit."
             exit 0

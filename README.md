@@ -28,6 +28,12 @@ Each alert shows its own number. It describes a move as it happens; it does not 
 - Needs three repo secrets: `DISCORD_WEBHOOK_URL`, `APCA_API_KEY_ID`, `APCA_API_SECRET_KEY`.
   Without the Alpaca ones the bot posts one warning a day and sends no alerts.
 
+**Live score.** Each alert is scored the same way as the backtest (`rt_signals.resolve`):
+win if SPY moves +0.2% in its direction before 0.2% against within 60 minutes, loss if the
+other way, flat if neither (counts half). Results go to `results_log.csv`; after the close
+the bot posts one Discord summary for the day with the running live score, and the
+dashboard (`docs/index.html`, GitHub Pages) shows ✅ / ❌ / ➖ per alert and the live score.
+
 The rest of this README describes the earlier 5-minute version (still in the repo).
 
 ---

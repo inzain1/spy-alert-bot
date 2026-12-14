@@ -28,6 +28,8 @@ SYMBOL = os.environ.get("SYMBOL", "SPY")
 DATA_URL = "https://data.alpaca.markets/v2/stocks/{sym}/bars"
 STATE_FILE = Path(os.environ.get("RT_STATE_FILE", ".bot_state/rt_state.json"))
 LOG_FILE = Path(os.environ.get("RT_LOG_FILE", ".bot_state/rt_alerts_log.csv"))
+RESULTS_FILE = Path(os.environ.get("RT_RESULTS_FILE", ".bot_state/rt_results_log.csv"))
+BACKTEST_SCORE = 51.7        # the same score over all alerts in the 2025-26 backtest (rt_research.py)
 CHECK_DELAY_SEC = 8          # check this long after each minute closes (bar is final by then)
 STALE_BARS = 3               # never post a trigger older than this many bars (missed checks)
 
@@ -131,7 +133,9 @@ def load_state(day: dt.date) -> dict:
     except (OSError, ValueError):
         s = {}
     if s.get("day") != day.isoformat():
-        s = {"day": day.isoformat(), "sent": [], "prev": None, "warned": False}
+        s = {"day": day.isoformat(), "sent": [], "prev": None, "warned": False,
+             "open": [], "done": [], "summary_sent": False}
+    s.setdefault("open", []); s.setdefault("done", []); s.setdefault("summary_sent", False)
     return s
 
 
@@ -142,14 +146,69 @@ def save_state(s: dict) -> None:
     os.replace(tmp, STATE_FILE)
 
 
-def log_alert(row: dict) -> None:
-    LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-    new = not LOG_FILE.exists()
-    with LOG_FILE.open("a", newline="") as f:
+def log_alert(row: dict, path: Path | None = None) -> None:
+    path = path or LOG_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = not path.exists()
+    with path.open("a", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(row))
         if new:
             w.writeheader()
         w.writerow(row)
+
+
+# ----------------------------------------------------------------------------- live score
+RESULT_NAME = {1.0: "win", 0.0: "loss", 0.5: "flat"}
+RESULT_ICON = {"win": "✅", "loss": "❌", "flat": "➖"}
+
+
+def score(results: list[str]) -> float | None:
+    """Same formula as the backtest: a win counts 1, a flat 0.5, a loss 0."""
+    if not results:
+        return None
+    return (results.count("win") + 0.5 * results.count("flat")) / len(results) * 100
+
+
+def all_results() -> list[str]:
+    try:
+        with RESULTS_FILE.open(newline="") as f:
+            return [r["result"] for r in csv.DictReader(f)]
+    except OSError:
+        return []
+
+
+def update_results(s: dict, g, final: bool) -> None:
+    """Score each open alert of today once its move is decided (or at the close)."""
+    import rt_signals
+    still = []
+    for a in s["open"]:
+        r = rt_signals.resolve(g, a["i"], a["d"], final=final)
+        if r is None or r != r:          # undecided, or no bar after the alert (NaN) before the close
+            if final:
+                r = 0.5
+            else:
+                still.append(a); continue
+        res = RESULT_NAME[r]
+        s["done"].append(res)
+        log_alert({"time_et": a["time_et"], "kind": a["kind"], "direction": a["direction"], "result": res},
+                  RESULTS_FILE)
+        print(f"[rt] result {a['kind']} {a['direction']} at {a['time_et']}: {res}")
+    s["open"] = still
+    save_state(s)
+
+
+def summary_message(s: dict) -> dict:
+    d = s["done"]
+    total = all_results()
+    live = score(total)
+    lines = [f"📊 **SPY bot today:** {len(d)} alert{'s' if len(d) != 1 else ''}: "
+             f"✅ {d.count('win')} went the right way, ❌ {d.count('loss')} against, "
+             f"➖ {d.count('flat')} no clear move."]
+    if live is not None:
+        lines.append(f"Live score so far: **{live:.0f}%** over {len(total)} alerts "
+                     f"(backtest {BACKTEST_SCORE}%, coin flip 50%).")
+    lines.append("Right way = +0.2% in the alert's direction before 0.2% against, within 60 minutes.")
+    return {"content": "\n".join(lines)}
 
 
 # ----------------------------------------------------------------------------- message
@@ -250,6 +309,8 @@ def run_once(now: dt.datetime | None = None) -> int:
     g = g[g.index + dt.timedelta(minutes=1) <= now]          # closed bars only
     if len(g) < 2:
         return 0
+    close = market_calendar.EARLY_CLOSE_TIME if market_calendar.is_early_close(day) else market_calendar.CLOSE_TIME
+    final = now >= dt.datetime.combine(day, close, tzinfo=ET)
     if s["prev"] is None:
         s["prev"] = fetch_prev_day(day); save_state(s)
     p = rt_signals.DEFAULT
@@ -265,11 +326,18 @@ def run_once(now: dt.datetime | None = None) -> int:
             continue
         ok = post({"embeds": [build_embed(kind, d, g, i, s["prev"], p)]})
         price = float(g["c"].iat[i])
-        log_alert({"time_et": (g.index[i] + dt.timedelta(minutes=1)).isoformat(), "kind": kind,
+        time_et = (g.index[i] + dt.timedelta(minutes=1)).isoformat()
+        s["open"].append({"i": i, "d": d, "kind": kind, "time_et": time_et,
+                          "direction": "bullish" if d > 0 else "bearish"}); save_state(s)
+        log_alert({"time_et": time_et, "kind": kind,
                    "direction": "bullish" if d > 0 else "bearish", "price": f"{price:.2f}",
                    "discord_ok": ok})
         print(f"[rt] sent {kind} {'bullish' if d > 0 else 'bearish'} @ {price:.2f} (discord_ok={ok})")
         sent += 1
+    update_results(s, g, final)
+    if final and not s["summary_sent"] and s["done"]:
+        s["summary_sent"] = True; save_state(s)
+        post(summary_message(s))
     return sent
 
 

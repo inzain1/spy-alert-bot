@@ -33,6 +33,7 @@ def live(tmp_path, monkeypatch):
     monkeypatch.setenv("APCA_API_SECRET_KEY", "s")
     monkeypatch.setattr(realtime, "STATE_FILE", tmp_path / "s.json")
     monkeypatch.setattr(realtime, "LOG_FILE", tmp_path / "l.csv")
+    monkeypatch.setattr(realtime, "RESULTS_FILE", tmp_path / "r.csv")
     posted = []
     monkeypatch.setattr(realtime, "post", lambda p: posted.append(p) or True)
     monkeypatch.setattr(realtime, "fetch_prev_day", lambda day: {"h": 610.0, "l": 590.0})
@@ -54,7 +55,7 @@ def test_posts_each_trigger_once_as_it_happens(live, monkeypatch):
     monkeypatch.setattr(realtime, "fetch_today", lambda day: bars)
     for t in realtime.check_times(dt.date(2026, 11, 24)):
         realtime.run_once(t)
-    titles = [p["embeds"][0]["title"] for p in live]
+    titles = [p["embeds"][0]["title"] for p in live if "embeds" in p]
     expected = rt_signals.combine(rt_signals.triggers(bars, {"h": 610.0, "l": 590.0}, rt_signals.DEFAULT),
                                   rt_signals.DEFAULT)
     assert len(titles) == len(expected) >= 1
@@ -66,16 +67,16 @@ def test_first_post_comes_right_after_the_breakout_bar(live, monkeypatch):
     bars = day_bars(breakout_at=40)
     monkeypatch.setattr(realtime, "fetch_today", lambda day: bars)
     realtime.run_once(T("2026-11-24 10:10:08"))        # bar 39 closed, breakout bar 40 not yet
-    assert not any("Opening range breakout" in p["embeds"][0]["title"] for p in live)
+    assert not any("Opening range breakout" in p["embeds"][0]["title"] for p in live if "embeds" in p)
     realtime.run_once(T("2026-11-24 10:11:08"))        # bar 40 (10:10-10:11) has closed
-    assert any("Opening range breakout" in p["embeds"][0]["title"] for p in live)
+    assert any("Opening range breakout" in p["embeds"][0]["title"] for p in live if "embeds" in p)
 
 
 def test_missed_checks_do_not_post_stale_alerts(live, monkeypatch):
     bars = day_bars(breakout_at=40)
     monkeypatch.setattr(realtime, "fetch_today", lambda day: bars)
     realtime.run_once(T("2026-11-24 11:30:08"))        # first check 80 minutes after the breakout
-    assert not any("Opening range breakout" in p["embeds"][0]["title"] for p in live)
+    assert not any("Opening range breakout" in p["embeds"][0]["title"] for p in live if "embeds" in p)
 
 
 def test_missing_alpaca_key_warns_once_a_day(tmp_path, monkeypatch):
@@ -112,3 +113,29 @@ def test_exhaustion_at_the_high_fires_after_a_peak_on_fading_volume():
     bars = pd.DataFrame({"o": o, "h": np.maximum(o, c) + 0.01, "l": np.minimum(o, c) - 0.01, "c": c, "v": v}, index=idx)
     tr = [x for x in rt_signals.triggers(bars, None, rt_signals.DEFAULT) if x[2].startswith("Exhaustion")]
     assert tr == [(70, -1, "Exhaustion at the high")]
+
+
+def test_each_alert_is_scored_like_the_backtest_and_one_summary_after_the_close(live, monkeypatch):
+    import csv
+    bars = day_bars()
+    monkeypatch.setattr(realtime, "fetch_today", lambda day: bars)
+    for t in realtime.check_times(dt.date(2026, 11, 24)):
+        realtime.run_once(t)
+    realtime.run_once(T("2026-11-24 16:05:00"))                 # a late extra check sends nothing new
+    alerts = [p for p in live if "embeds" in p]
+    summaries = [p for p in live if "SPY bot today" in p.get("content", "")]
+    assert len(summaries) == 1
+    with realtime.RESULTS_FILE.open() as f:
+        got = [r["result"] for r in csv.DictReader(f)]
+    expected = [realtime.RESULT_NAME[rt_signals.resolve(bars, i, d, final=True)]
+                for i, d, k in rt_signals.combine(rt_signals.triggers(bars, {"h": 610.0, "l": 590.0},
+                                                                       rt_signals.DEFAULT), rt_signals.DEFAULT)]
+    assert len(got) == len(alerts) and sorted(got) == sorted(expected)
+    assert f"{len(alerts)} alert" in summaries[0]["content"]
+
+
+def test_resolve_waits_until_the_move_is_decided():
+    bars = day_bars(breakout_at=40)
+    flat = bars.iloc[:45]                                        # 4 bars after an alert at bar 40, no +-0.2% yet
+    assert rt_signals.resolve(flat, 40, 1, final=False) is None
+    assert rt_signals.resolve(flat, 40, 1, final=True) == 0.5
