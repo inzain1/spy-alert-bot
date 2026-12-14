@@ -100,7 +100,8 @@ def test_trend_continuation_rules():
     assert tc.candidates(_db(od_up)) == []
 
 
-def test_round_level_uses_spy_step_and_crosses_hold_two_bars():
+def test_round_level_uses_spy_step_and_crosses_hold_two_bars(monkeypatch):
+    monkeypatch.setattr(config, "ROUND_STEP", 2.5)   # the cases below are written for $2.50 levels
     rl = signals.RoundLevel()
     # SPY crosses 702.50 up at b=7, holds b=8,9 -> decision at b=9 (10:20); day move up so only on VIX <= 15
     c = [701.0] * 7 + [702.6, 702.7, 702.8]
@@ -115,13 +116,13 @@ def test_combiner_order_cooldown_cap_and_cutoff():
     # higher tier first; same bar, same direction only once
     ranked = sorted([(C, 1), (B, 1)], key=lambda x: signals.TIER_RANK[x[0].tier])
     assert [r.name for r, s in signals.combine(t, ranked, [])] == ["trend_continuation"]
-    sent = [{"bar_close": T("2026-11-23 10:40").isoformat(), "direction": "bullish", "kind": "pullback"}]
-    assert signals.combine(t, [(B, 1)], sent) == []                          # 20 min < 30 min cooldown
+    sent = [{"bar_close": T("2026-11-23 10:50").isoformat(), "direction": "bullish", "kind": "pullback"}]
+    assert signals.combine(t, [(B, 1)], sent) == []                          # 10 min < 15 min cooldown
     assert signals.combine(t, [(F, -1)], sent) == [(F, -1)]                  # od_failure is exempt
-    assert signals.combine(T("2026-11-23 11:10"), [(B, 1)], sent) == [(B, 1)]
-    four = [{"bar_close": T(f"2026-11-23 {h}:00").isoformat(), "direction": "bullish", "kind": "x"}
-            for h in (10, 11, 12, 13)]
-    assert signals.combine(T("2026-11-23 14:00"), [(F, -1)], four) == []    # cap of 4 a day
+    assert signals.combine(T("2026-11-23 11:05"), [(B, 1)], sent) == [(B, 1)]
+    cap = [{"bar_close": (T("2026-11-23 10:00") + pd.Timedelta(minutes=20 * i)).isoformat(),
+            "direction": "bullish", "kind": "x"} for i in range(config.MAX_ALERTS_PER_DAY)]
+    assert signals.combine(T("2026-11-23 14:00"), [(F, -1)], cap) == []     # daily cap reached
     assert signals.combine(T("2026-11-23 15:30"), [(C, 1)], []) == [(C, 1)]
     assert signals.combine(T("2026-11-23 15:35"), [(C, 1)], []) == []       # nothing after 15:30
 

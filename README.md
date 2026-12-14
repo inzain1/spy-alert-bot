@@ -85,9 +85,12 @@ selection.
 - **Family C.** Seven smaller setups. They make up more than half of the alerts. Turn
   them off with `TIER_C_ENABLED=false` (repo variable or env).
 
-**Limits.** At most 4 alerts a day and at least 30 minutes between alerts (the
-failure reversal is exempt). Nothing about a bar after 15:30. In the 2025-26 holdout the
-bot sent 1.97 alerts per session (0.81 of them family A/B); with `TIER_C_ENABLED=false` it
+**Limits.** At most 8 alerts a day and at least 15 minutes between alerts (the
+failure reversal is exempt), and round-number crosses at every $1 level. Nothing about a bar
+after 15:30. These were raised on 2026-12-14 (from 4 a day, 30 minutes and $2.50 levels) to send
+more alerts: on Sep-Dec 2026 bars that is about 3.4 alerts a day instead of 2.1, with alerts on
+91% of days, and no change in accuracy (near a coin flip either way). With the earlier limits,
+in the 2025-26 holdout the bot sent 1.97 alerts per session (0.81 of them family A/B); with `TIER_C_ENABLED=false` it
 sent 0.91 (a few more A/B alerts get through when C alerts no longer take the cooldown).
 Trend days often hit the cap; quiet days get nothing. Low-VIX days (prior close of 15 or
 less) get family C only.

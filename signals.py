@@ -27,8 +27,8 @@ Tier B:
                  range -> with the move; not if it repeats today's opening drive.
 Tier C (config.TIER_C_ENABLED):
   trend_cont_lowvix, od_lowvix, pullback, pm_break, pdhl_reclaim, round_level, ib_fade.
-Combination (combine): at one bar the higher tier wins; skip if 4 alerts were sent
-today, if the same bar+direction was sent, if < 30 min since the last alert (except
+Combination (combine): at one bar the higher tier wins; skip if MAX_ALERTS_PER_DAY (8) alerts were sent
+today, if the same bar+direction was sent, if < COOLDOWN_MINUTES (15) since the last alert (except
 od_failure), or if the bar closes after 15:30.
 """
 from __future__ import annotations
@@ -285,7 +285,7 @@ class RoundLevel(Rule):
     vix_side, last_m = None, 330
 
     def candidates(self, day):
-        # $2.50 SPY levels (R3 applied SPX's 25 to SPY by mistake). Index-scale prices
+        # config.ROUND_STEP SPY levels ($1 by default; R3 applied SPX's 25 to SPY by mistake). Index-scale prices
         # (> 2000: SPX, or the SPX CFD used for long backtests) use 10x the step = SPX 25.
         step = config.ROUND_STEP * (10 if day.op > 2000 else 1)
         q0, q1 = int(np.floor(day.op * 0.97 / step)), int(np.ceil(day.op * 1.03 / step))

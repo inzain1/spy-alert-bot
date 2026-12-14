@@ -52,12 +52,12 @@ ODF_DEADLINE = _env("ODF_DEADLINE", "14:00")
 # Trend continuation (tier B): move from the open >= F2_K x ATR14% and close in the outer quarter of the day's range.
 F2_K = float(_env("F2_K", 0.5))
 # Round-number levels (tier C): SPY multiples of this (index-scale prices use 10x).
-ROUND_STEP = float(_env("ROUND_STEP", 2.5))
+ROUND_STEP = float(_env("ROUND_STEP", 1.0))   # $1 levels (was 2.5; user wanted more alerts, 2026-12-14)
 
 # Combining: at most this many alerts a day, none within the cooldown of the
 # previous one (od_failure is exempt), none about a bar closing after LAST_ALERT_TIME_ET.
-MAX_ALERTS_PER_DAY = int(_env("MAX_ALERTS_PER_DAY", 4))
-COOLDOWN_MINUTES = int(_env("COOLDOWN_MINUTES", 30))
+MAX_ALERTS_PER_DAY = int(_env("MAX_ALERTS_PER_DAY", 8))   # was 4 / 30 min until 2026-12-14 (user wanted more alerts)
+COOLDOWN_MINUTES = int(_env("COOLDOWN_MINUTES", 15))
 FIRST_DECISION_ET = "10:00"
 LAST_ALERT_TIME_ET = _env("LAST_ALERT_TIME_ET", "15:30")
 # Strength = move SIZE (not confidence), from ATR14%: tiers cut at these values.
