@@ -87,17 +87,15 @@
   <footer>
     Alerts come from the bot's log in the public repo
     <a href="https://github.com/inzain1/spy-alert-bot" style="color:var(--muted)">inzain1/spy-alert-bot</a>
-    and refresh every 20 seconds.
+    and refresh every 20 seconds (a new alert shows up here about a minute after Discord).
     Alerts describe moves as they happen; they do not predict them. Not financial advice.
   </footer>
 </div>
 
 <script>
-// GitHub's API returns the file fresh (raw.githubusercontent.com is cached for minutes).
-// The browser revalidates with an ETag, and unchanged answers (304) do not count
-// against GitHub's 60-requests-an-hour limit; the raw URL is the fallback.
-const API_URL = "https://api.github.com/repos/inzain1/spy-alert-bot/contents/alerts_log.csv?ref=main";
-const RAW_URL = "https://raw.githubusercontent.com/inzain1/spy-alert-bot/main/alerts_log.csv";
+// The bot copies its alert log next to this page (docs/alerts_log.csv) after every alert;
+// GitHub Pages serves a new copy as soon as it has rebuilt (about a minute), with no rate limit.
+const LOG_URL = "alerts_log.csv";
 const REFRESH_MS = 20000;
 const EARLIER_MAX = 100;
 
@@ -137,10 +135,7 @@ function fill(el, items, showDate, emptyText) {
 async function load() {
   let alerts = [];
   try {
-    let r = await fetch(API_URL, { cache: "no-cache", headers: { Accept: "application/vnd.github.raw" } });
-    if (r.status !== 200 && r.status !== 404) {
-      r = await fetch(RAW_URL + "?t=" + Date.now(), { cache: "no-store" });
-    }
+    const r = await fetch(LOG_URL + "?t=" + Date.now(), { cache: "no-store" });
     if (r.ok) alerts = parseCsv(await r.text());
   } catch (e) { /* offline: keep showing the empty state */ }
   const today = nyDate(new Date());

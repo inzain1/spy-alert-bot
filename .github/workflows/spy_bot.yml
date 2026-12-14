@@ -109,8 +109,8 @@ jobs:
           APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
         run: |
           end=$(( $(date +%s) + RUN_MINUTES * 60 ))
-          # Publish each new alert to alerts_log.csv on the branch right away, so the
-          # dashboard page (docs/index.html) shows it within minutes, not at the run's end.
+          # Publish each new alert to alerts_log.csv (and the website's copy, docs/alerts_log.csv)
+          # right away, so the dashboard shows it about a minute later, not at the run's end.
           git config user.name "spy-alert-bot" || true
           git config user.email "actions@users.noreply.github.com" || true
           publish() {
@@ -119,9 +119,10 @@ jobs:
             tail -n +2 "$RT_LOG_FILE" | while IFS= read -r line; do
               grep -qxF -- "$line" alerts_log.csv || printf '%s\n' "$line" >> alerts_log.csv
             done
-            git add -f alerts_log.csv
+            mkdir -p docs && cp alerts_log.csv docs/alerts_log.csv   # the dashboard reads this copy
+            git add -f alerts_log.csv docs/alerts_log.csv
             git diff --cached --quiet && return 0
-            git commit -q -m "Update alert log [skip ci]"
+            git commit -q -m "Update alert log"      # no CI-skip marker: the GitHub Pages site must rebuild
             for attempt in 1 2 3; do
               git push -q origin "HEAD:${{ github.ref_name }}" && return 0
               git pull -q --rebase origin "${{ github.ref_name }}" || true
@@ -187,12 +188,13 @@ jobs:
           done
           git config user.name "spy-alert-bot"
           git config user.email "actions@users.noreply.github.com"
-          git add -f alerts_log.csv
+          mkdir -p docs && cp alerts_log.csv docs/alerts_log.csv
+          git add -f alerts_log.csv docs/alerts_log.csv
           if git diff --cached --quiet; then
             echo "No new alerts to commit."
             exit 0
           fi
-          git commit -m "Update alert log [skip ci]"
+          git commit -m "Update alert log"
           for attempt in 1 2 3; do
             if git push origin "HEAD:${BRANCH}"; then
               exit 0
