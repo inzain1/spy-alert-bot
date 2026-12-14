@@ -247,6 +247,36 @@ def describe(kind: str, g, i: int, prev: dict | None, p: dict) -> str:
     return kind
 
 
+def fail_level(kind: str, d: int, g, i: int, prev: dict | None, p: dict) -> tuple[float, str] | None:
+    """The price at which the setup behind this alert is wrong (where traders usually get out)."""
+    h, l = g["h"].to_numpy(), g["l"].to_numpy()
+    bull = d > 0
+    if kind.startswith("Opening range"):
+        lvl = h[:p["or_min"]].max() if bull else l[:p["or_min"]].min()
+        return lvl, f"{'the opening range high' if bull else 'the opening range low'}"
+    if kind.startswith("Broke") and prev:
+        return (prev["h"], "yesterday's high") if bull else (prev["l"], "yesterday's low")
+    if "VWAP" in kind:
+        tp = (g["h"] + g["l"] + g["c"]) / 3
+        vw = float((tp * g["v"]).iloc[:i + 1].sum() / max(g["v"].iloc[:i + 1].sum(), 1))
+        return vw, "VWAP"
+    if kind in ("Volume surge", "Fast move"):
+        return (l[i], "this bar's low") if bull else (h[i], "this bar's high")
+    if kind.startswith("Exhaustion"):
+        return (l[:i + 1].min(), "today's low") if bull else (h[:i + 1].max(), "today's high")
+    return None
+
+
+def fail_text(kind: str, d: int, g, i: int, prev, p) -> str | None:
+    f = fail_level(kind, d, g, i, prev, p)
+    if f is None:
+        return None
+    lvl, what = f
+    if kind.startswith("Exhaustion"):        # the reversal is wrong if the extreme is taken out
+        return f"SPY trades {'below' if d > 0 else 'above'} {lvl:.2f} ({what})."
+    return f"SPY closes back {'below' if d > 0 else 'above'} {lvl:.2f} ({what})."
+
+
 def build_embed(kind: str, d: int, g, i: int, prev, p) -> dict:
     bull = d > 0
     t = g.index[i] + dt.timedelta(minutes=1)        # the bar's close time
@@ -258,6 +288,8 @@ def build_embed(kind: str, d: int, g, i: int, prev, p) -> dict:
         "color": 0x2ECC71 if bull else 0xE74C3C,
         "fields": [
             {"name": "What happened", "value": describe(kind, g, i, prev, p), "inline": False},
+            *([{"name": "Setup fails if", "value": fail_text(kind, d, g, i, prev, p), "inline": False}]
+              if fail_text(kind, d, g, i, prev, p) else []),
             {"name": "Time (ET)", "value": t.strftime("%H:%M"), "inline": True},
             {"name": "From today's open", "value": f"{day_ch:+.2f}%", "inline": True},
             {"name": "Track record (2025-26 backtest)",
