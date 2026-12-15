@@ -14,7 +14,8 @@ import pandas as pd
 
 DEFAULT = dict(or_min=15, buf=0.0005, last_min=380, vwap_min_start=30, vwap_hold=15,
                vol_x=3.0, vol_body=0.0008, burst=0.003, cap=10, cooldown=10,
-               exh_look=10, exh_fade=0.7, exh_gap=30)
+               exh_look=10, exh_fade=0.7, exh_gap=30,
+               from_open=(0.005, 0.01), dayx_start=30, dayx_age=20, dayx_gap=30)
 
 
 def triggers(g: pd.DataFrame, prev: pd.Series | None, p: dict) -> list[tuple[int, int, str]]:
@@ -28,6 +29,7 @@ def triggers(g: pd.DataFrame, prev: pd.Series | None, p: dict) -> list[tuple[int
     hi, lo = np.maximum.accumulate(h), np.minimum.accumulate(l)
     k = p.get("exh_look", 10)
     exh_hi = exh_lo = -10_000
+    nl_last = nh_last = -10_000
     orn = p["or_min"]
     orh, orl = h[:orn].max(), l[:orn].min()
     buf = p["buf"]
@@ -70,6 +72,21 @@ def triggers(g: pd.DataFrame, prev: pd.Series | None, p: dict) -> list[tuple[int
                 out.append((i, -1, "Exhaustion at the high")); exh_hi = i
             if fade and lo[i - 1] < lo[i - k - 1] and c[i] > h[i - 2:i].max() and i - exh_lo > p["exh_gap"]:
                 out.append((i, 1, "Exhaustion at the low")); exh_lo = i
+        # how far SPY is from today's open: once per level and direction (0.5%, 1%)
+        for lvl in p.get("from_open", ()):
+            ch = c[i] / o[0] - 1
+            if ch <= -lvl and f"open-{lvl}" not in fired:
+                out.append((i, -1, f"Down {lvl * 100:g}% from open")); fired.add(f"open-{lvl}")
+            if ch >= lvl and f"open+{lvl}" not in fired:
+                out.append((i, 1, f"Up {lvl * 100:g}% from open")); fired.add(f"open+{lvl}")
+        # a new low (high) of the day, when the old one held for dayx_age minutes first
+        if "dayx_start" in p and i >= p["dayx_start"]:
+            age_lo = i - 1 - int(np.argmin(l[:i]))
+            age_hi = i - 1 - int(np.argmax(h[:i]))
+            if c[i] < lo[i - 1] and age_lo >= p["dayx_age"] and i - nl_last >= p["dayx_gap"]:
+                out.append((i, -1, "New low of the day")); nl_last = i
+            if c[i] > hi[i - 1] and age_hi >= p["dayx_age"] and i - nh_last >= p["dayx_gap"]:
+                out.append((i, 1, "New high of the day")); nh_last = i
         # 5-minute momentum burst
         if i >= 5:
             r5 = c[i] / c[i - 5] - 1

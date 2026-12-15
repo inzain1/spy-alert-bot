@@ -187,3 +187,18 @@ def test_a_crashing_check_still_runs_the_other_triggers_and_warns_once(live, mon
         with pytest.raises(ValueError):
             realtime.run_once_safe()
     assert sum("a check failed" in p.get("content", "") for p in live) == 1
+
+
+def test_slow_slide_reports_from_open_and_new_low_of_the_day():
+    """15 Dec 2026: SPY slid ~1% slowly and no sharp-move trigger fired. A steady slide must now report
+    'Down 0.5% from open' and, after the low held for 20+ minutes, 'New low of the day'."""
+    n = 120
+    idx = pd.date_range(T("2026-11-24 09:30"), periods=n, freq="1min")
+    c = np.r_[np.linspace(600.0, 597.5, 40), np.full(40, 597.6), np.linspace(597.4, 596.0, 40)]
+    o = np.r_[c[0], c[:-1]]
+    bars = pd.DataFrame({"o": o, "h": np.maximum(o, c) + 0.01, "l": np.minimum(o, c) - 0.01, "c": c,
+                         "v": np.full(n, 1000.0)}, index=idx)
+    kinds = [k for i, d, k in rt_signals.triggers(bars, None, rt_signals.DEFAULT)]
+    assert "Down 0.5% from open" in kinds and "New low of the day" in kinds
+    assert all(d < 0 for i, d, k in rt_signals.triggers(bars, None, rt_signals.DEFAULT) if k in
+               ("Down 0.5% from open", "New low of the day"))
