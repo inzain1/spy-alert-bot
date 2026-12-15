@@ -277,3 +277,25 @@ def test_daily_log_commit_step(tmp_path, workflow):
     content = subprocess.run([git, "--git-dir", str(origin), "show", "main:alerts_log.csv"],
                              env=env, capture_output=True, text=True).stdout.splitlines()
     assert content == ["sent_at,kind", "2026-12-08T10:00:04,opening_drive", "2026-12-08T12:45:04,od_failure"]
+
+
+def test_loop_waits_out_its_time_before_handing_over(tmp_path):
+    """15 Dec 2026: with the first check after the run's end, runs handed over at once and the
+    chain restarted ~200 times in an hour. A run must use its full time before starting the next."""
+    sh = _tool("sh") or _tool("bash")
+    if not sh:
+        pytest.skip("needs sh")
+    gate_stub = 'echo $(( $(command date +%s) + 7200 ))'      # first check 2 h away, run time 1 h
+    stubs = ("python3() { %s; }\n"
+             "python() { echo MAIN_RAN; }\n"
+             "sleep() { echo \"SLEPT $1\"; }\n") % gate_stub
+    script = tmp_path / "loop.sh"
+    script.write_text(stubs + _step_script(WF / "spy_bot.yml", "RUN_MINUTES * 60"), newline="\n")
+    out = tmp_path / "gh_output"
+    env = dict(os.environ, RUN_MINUTES="60", GITHUB_OUTPUT=str(out),
+               PATH=os.pathsep.join([str(Path(sh).parent), os.environ.get("PATH", "")]))
+    p = subprocess.run([sh, "-e", str(script)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0, p.stdout + p.stderr
+    slept = sum(int(x.split()[1]) for x in p.stdout.splitlines() if x.startswith("SLEPT"))
+    assert slept >= 60 * 60 - 5, p.stdout                 # waited (about) the run's full 60 minutes
+    assert out.read_text().splitlines()[-1] == "chain=true"

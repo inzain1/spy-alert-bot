@@ -158,3 +158,32 @@ def test_each_alert_says_where_the_setup_fails():
         d = -1 if any(w in kind for w in ("down", "below", "Lost", "high")) and "above" not in kind else 1
         e = realtime.build_embed(kind, d, bars, 40, prev, rt_signals.DEFAULT)
         assert "Setup fails if" in {x["name"] for x in e["fields"]}, kind
+
+
+def test_yesterday_request_never_reaches_into_today(monkeypatch):
+    """15 Dec 2026: a bare-date end made Alpaca refuse the SIP request (403) and every check crashed."""
+    seen = []
+    def fake(params):
+        seen.append(params)
+        if params["feed"] == "sip":
+            import requests
+            r = requests.Response(); r.status_code = 403
+            raise requests.HTTPError("403 Forbidden", response=r)
+        return [{"t": "2026-12-14T05:00:00Z", "h": 701.0, "l": 690.0}]
+    monkeypatch.setattr(realtime, "_get_bars", fake)
+    prev = realtime.fetch_prev_day(dt.date(2026, 12, 15))
+    assert prev == {"h": 701.0, "l": 690.0, "date": "2026-12-14", "feed": "iex"}      # falls back to IEX
+    assert all(p["end"] == "2026-12-14T23:59:00Z" for p in seen)                    # never into today
+
+
+def test_a_crashing_check_still_runs_the_other_triggers_and_warns_once(live, monkeypatch):
+    bars = day_bars()
+    monkeypatch.setattr(realtime, "fetch_today", lambda day: bars)
+    monkeypatch.setattr(realtime, "fetch_prev_day", lambda day: (_ for _ in ()).throw(RuntimeError("403")))
+    realtime.run_once(T("2026-11-24 10:11:08"))            # yesterday unavailable: no crash
+    assert any("Opening range breakout" in p["embeds"][0]["title"] for p in live if "embeds" in p)
+    monkeypatch.setattr(realtime, "run_once", lambda: (_ for _ in ()).throw(ValueError("boom")))
+    for _ in range(2):
+        with pytest.raises(ValueError):
+            realtime.run_once_safe()
+    assert sum("a check failed" in p.get("content", "") for p in live) == 1

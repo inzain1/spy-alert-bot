@@ -116,13 +116,23 @@ def fetch_today(day: dt.date):
 
 
 def fetch_prev_day(day: dt.date) -> dict | None:
-    """Yesterday's full-market (SIP) high and low."""
+    """Yesterday's full-market (SIP) high and low; IEX if SIP is refused.
+
+    The end must be an explicit timestamp before today: with a bare date as the end, Alpaca
+    reads it as reaching into today, and the free plan refuses recent SIP data with 403
+    (that crashed every check on 15 Dec 2026)."""
     prev = market_calendar.previous_trading_day(day)
-    rows = _get_bars({"timeframe": "1Day", "feed": "sip",
-                      "start": prev.isoformat(), "end": (prev + dt.timedelta(days=1)).isoformat()})
-    for b in rows:
-        if b["t"][:10] == prev.isoformat():
-            return {"h": float(b["h"]), "l": float(b["l"]), "date": prev.isoformat()}
+    params = {"timeframe": "1Day", "start": f"{prev.isoformat()}T00:00:00Z",
+              "end": f"{prev.isoformat()}T23:59:00Z"}
+    for feed in ("sip", "iex"):
+        try:
+            rows = _get_bars(dict(params, feed=feed))
+        except Exception as e:                               # noqa: BLE001 - try the next feed
+            print(f"[rt] yesterday's bar ({feed}) failed: {e}")
+            continue
+        for b in rows:
+            if b["t"][:10] == prev.isoformat():
+                return {"h": float(b["h"]), "l": float(b["l"]), "date": prev.isoformat(), "feed": feed}
     return None
 
 
@@ -344,7 +354,10 @@ def run_once(now: dt.datetime | None = None) -> int:
     close = market_calendar.EARLY_CLOSE_TIME if market_calendar.is_early_close(day) else market_calendar.CLOSE_TIME
     final = now >= dt.datetime.combine(day, close, tzinfo=ET)
     if s["prev"] is None:
-        s["prev"] = fetch_prev_day(day); save_state(s)
+        try:
+            s["prev"] = fetch_prev_day(day); save_state(s)
+        except Exception as e:                               # noqa: BLE001 - other triggers still run
+            print(f"::warning::yesterday's high/low unavailable: {e}")
     p = rt_signals.DEFAULT
     last = len(g) - 1
     sent = 0
@@ -373,9 +386,25 @@ def run_once(now: dt.datetime | None = None) -> int:
     return sent
 
 
+def run_once_safe() -> None:
+    """run_once, but a crash posts one Discord warning a day instead of failing silently."""
+    try:
+        run_once()
+    except Exception as e:                                   # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        day = dt.datetime.now(dt.timezone.utc).astimezone(ET).date()
+        s = load_state(day)
+        if not s.get("warned_crash"):
+            s["warned_crash"] = True; save_state(s)
+            post({"content": f"⚠️ SPY bot: a check failed ({type(e).__name__}: {str(e)[:150]}). "
+                             "Alerts may be missing until it is fixed."})
+        raise
+
+
 if __name__ == "__main__":
     if "--next-check" in sys.argv:
         t = next_check(dt.datetime.now(dt.timezone.utc))
         print("none" if t is None else int(t.timestamp()))
     else:
-        run_once()
+        run_once_safe()
