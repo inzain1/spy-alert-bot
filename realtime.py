@@ -29,23 +29,29 @@ DATA_URL = "https://data.alpaca.markets/v2/stocks/{sym}/bars"
 STATE_FILE = Path(os.environ.get("RT_STATE_FILE", ".bot_state/rt_state.json"))
 LOG_FILE = Path(os.environ.get("RT_LOG_FILE", ".bot_state/rt_alerts_log.csv"))
 RESULTS_FILE = Path(os.environ.get("RT_RESULTS_FILE", ".bot_state/rt_results_log.csv"))
-BACKTEST_SCORE = 51.7        # the same score over all alerts in the 2025-26 backtest (rt_research.py)
+BACKTEST_SCORE = 51.1        # the same score over all alerts in the 2025-26 backtest (rt_research.py)
 CHECK_DELAY_SEC = 8          # check this long after each minute closes (bar is final by then)
 STALE_BARS = 3               # never post a trigger older than this many bars (missed checks)
 
 # 2025-26 backtest on Alpaca SPY 1-minute bars (rt_research.py): alerts per trigger, and how
 # often price then moved +0.2% in the alert's direction before -0.2% (a coin flip is 50%).
 HISTORY = {
-    "Opening range breakout": (275, 55),
-    "Opening range breakdown": (259, 50),
-    "Broke above yesterday's high": (187, 45),
-    "Broke below yesterday's low": (139, 55),
+    "Opening range breakout": (206, 56),
+    "Opening range breakdown": (191, 50),
+    "Broke above yesterday's high": (172, 46),
+    "Broke below yesterday's low": (132, 56),
     "Reclaimed VWAP": (38, 43),
-    "Lost VWAP": (44, 42),
-    "Volume surge": (343, 53),
-    "Fast move": (431, 53),
-    "Exhaustion at the high": (232, 52),
+    "Lost VWAP": (43, 43),
+    "Volume surge": (289, 53),
+    "Fast move": (376, 53),
+    "Exhaustion at the high": (231, 52),
     "Exhaustion at the low": (107, 54),
+    "Up 0.5% from open": (91, 51),
+    "Down 0.5% from open": (101, 54),
+    "Up 1% from open": (25, 54),
+    "Down 1% from open": (38, 51),
+    "New high of the day": (376, 46),
+    "New low of the day": (271, 51),
 }
 
 
@@ -252,6 +258,13 @@ def describe(kind: str, g, i: int, prev: dict | None, p: dict) -> str:
                     f"over the last {k} minutes, then this bar closed below the last two bars' lows.")
         return (f"New low of the day {g['l'].iloc[:i].min():.2f}, volume faded to {fade:.0f}% of normal "
                 f"over the last {k} minutes, then this bar closed above the last two bars' highs.")
+    if "from open" in kind:
+        return f"SPY is {(c[i] / g['o'].iat[0] - 1) * 100:+.2f}% from today's open ({g['o'].iat[0]:.2f})."
+    if kind.startswith("New "):
+        old = g["l"].iloc[:i] if "low" in kind else g["h"].iloc[:i]
+        j = int(old.values.argmin() if "low" in kind else old.values.argmax())
+        return (f"Closed {'below' if 'low' in kind else 'above'} the day's {'low' if 'low' in kind else 'high'} "
+                f"of {old.iat[j]:.2f}, set at {(g.index[j] + dt.timedelta(minutes=1)).strftime('%H:%M')} ET.")
     if kind == "Fast move":
         return f"SPY moved {(c[i] / c[i - 5] - 1) * 100:+.2f}% in the last 5 minutes."
     return kind
@@ -274,6 +287,12 @@ def fail_level(kind: str, d: int, g, i: int, prev: dict | None, p: dict) -> tupl
         return (l[i], "this bar's low") if bull else (h[i], "this bar's high")
     if kind.startswith("Exhaustion"):
         return (l[:i + 1].min(), "today's low") if bull else (h[:i + 1].max(), "today's high")
+    if "from open" in kind:
+        lvl = float(kind.split()[1].rstrip("%")) / 100
+        o0 = g["o"].iat[0]
+        return (o0 * (1 + lvl), f"{lvl * 100:g}% above the open") if bull else (o0 * (1 - lvl), f"{lvl * 100:g}% below the open")
+    if kind.startswith("New "):
+        return (h[:i].max(), "the old high") if bull else (l[:i].min(), "the old low")
     return None
 
 

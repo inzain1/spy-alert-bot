@@ -80,7 +80,7 @@
     <div class="stat bull"><div class="k">Bullish today</div><div class="v" id="n-bull">-</div></div>
     <div class="stat bear"><div class="k">Bearish today</div><div class="v" id="n-bear">-</div></div>
     <div class="stat"><div class="k">Live score</div><div class="v" id="live">-</div>
-      <div class="s" id="live-sub">backtest 51.7%, coin flip 50%</div></div>
+      <div class="s" id="live-sub">backtest 51.1%, coin flip 50%</div></div>
   </div>
 
   <h2>Today</h2>
@@ -167,7 +167,7 @@ async function load() {
           f = all.filter(x => x === "flat").length;
     document.getElementById("live").textContent = Math.round((w + 0.5 * f) / all.length * 100) + "%";
     document.getElementById("live-sub").textContent =
-      `✅ ${w}  ❌ ${l}  ➖ ${f} of ${all.length}. Backtest 51.7%, coin flip 50%`;
+      `✅ ${w}  ❌ ${l}  ➖ ${f} of ${all.length}. Backtest 51.1%, coin flip 50%`;
   }
   const today = nyDate(new Date());
   const t = alerts.filter(a => nyDate(a.when) === today);
