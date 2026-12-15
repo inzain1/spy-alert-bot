@@ -154,9 +154,14 @@ jobs:
               next=$(( ($(date +%s) / 60 + 1) * 60 + 8 ))
             fi
             if [ "$next" -ge "$end" ]; then
-              # Always chain: the chain runs around the clock (free on a public repo), so it
-              # never depends on GitHub's schedule, which fires rarely and late on this repo.
-              # The hourly backup schedule only restarts it if a run ever dies.
+              # The next check is after this run's time is up: wait out the run's time first,
+              # THEN hand over (handing over at once made every run end within seconds and
+              # restart ~200 times overnight on 15 Dec). Always chain: the chain runs around
+              # the clock (free on a public repo), so it never depends on GitHub's schedule,
+              # which fires rarely and late on this repo. The hourly backup schedule only
+              # restarts it if a run ever dies.
+              now=$(date +%s)
+              if [ "$end" -gt "$now" ]; then sleep $(( end - now )); fi
               echo "[loop] run time used up -- the next run takes over"; chain=true
               break
             fi
