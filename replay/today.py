@@ -17,3 +17,19 @@ for i, d, k in raw: print(" ", t(i), "UP " if d > 0 else "DN ", k, round(float(g
 print("SENT after cooldown/cap:")
 for i, d, k in rt_signals.combine(raw, p): print(" ", t(i), "UP " if d > 0 else "DN ", k)
 print(g.tail(3))
+
+# test rule (not live): 0.4% bounce off the day's low after a 0.6% drop -> fade it (bearish);
+# 0.4% pullback from the day's high after a 0.6% rise -> fade it (bullish)
+import numpy as np
+h, l, c = (g[k].to_numpy() for k in "hlc"); fl = fh = -1
+print("FADE TEST RULE:")
+for i in range(30, len(g)):
+    il = int(np.argmin(l[:i + 1])); ih = int(np.argmax(h[:i + 1]))
+    if il != fl and c[i] >= l[il] * 1.004 and h[:il + 1].max() >= l[il] * 1.006:
+        print(" ", t(i), "DN  bounce may fade", round(c[i], 2), "score", rt_signals.resolve(g, i, -1, final=False)); fl = il
+    if ih != fh and c[i] <= h[ih] * 0.996 and h[ih] >= l[:ih + 1].min() * 1.006:
+        print(" ", t(i), "UP  pullback may fade", round(c[i], 2), "score", rt_signals.resolve(g, i, 1, final=False)); fh = ih
+print("5-min moves of 0.25%+ since 18:00:")
+for i in range(5, len(g)):
+    r = c[i] / c[i-5] - 1
+    if abs(r) >= 0.0025 and g.index[i].hour * 60 + g.index[i].minute >= 11 * 60: print(" ", t(i), f"{r*100:+.2f}%", round(c[i], 2))
