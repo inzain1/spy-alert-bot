@@ -322,7 +322,7 @@ def build_embed(kind: str, d: int, g, i: int, prev, p) -> dict:
             {"name": "Time (ET)", "value": t.strftime("%H:%M"), "inline": True},
             {"name": "From today's open", "value": f"{day_ch:+.2f}%", "inline": True},
             {"name": "Track record (2025-26 backtest)",
-             "value": f"After this trigger, SPY moved +0.2% {'up' if bull else 'down'} before 0.2% the other way "
+             "value": f"After this trigger, SPY moved 0.2% {'up' if bull else 'down'} before it moved 0.2% the other way "
                       f"**{rate}%** of the time ({n} alerts). A coin flip is 50%.", "inline": False},
         ],
         "footer": {"text": "Real-time IEX data (one exchange). Describes a move as it happens; "
