@@ -28,3 +28,4 @@ print("after limits:", [(f"{g.index[i]:%H:%M}", d, k) for i, d, k in rt_signals.
 # verify fixed realtime.py 15:19
 # check 15:28
 # check 15:41
+# check new triggers 15:58
