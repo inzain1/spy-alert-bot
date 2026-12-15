@@ -25,3 +25,4 @@ if vr:
 tr = rt_signals.triggers(g, prev, p)
 print("raw triggers:", [(f"{g.index[i]:%H:%M}", d, k) for i, d, k in tr] or "none")
 print("after limits:", [(f"{g.index[i]:%H:%M}", d, k) for i, d, k in rt_signals.combine(tr, p)] or "none")
+# verify fixed realtime.py 15:19
