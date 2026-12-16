@@ -11,14 +11,14 @@ Discord the moment a bullish or bearish trigger fires, the way chart-alert tools
 | Broke above yesterday's high / below yesterday's low | through yesterday's high / low | 45% / 55% |
 | Reclaimed VWAP / Lost VWAP | back across VWAP after 15+ minutes on the other side | 43% / 42% |
 | Volume surge | with 3x the last 20 minutes' volume and a strong bar | 53% |
-| Fast move | after SPY moved 0.3%+ in 5 minutes | 53% |
+| Fast move | after SPY moved 0.25%+ in 5 minutes | 53% |
 | Exhaustion at the high / low | below the last two bars' lows (above their highs) right after a new high (low) of the day made on fading volume (last 10 minutes under 70% of the 20 before) | 52% / 54% |
 | Up / Down 0.5% from open, Up / Down 1% from open | once each per day, when SPY is that far from today's open | 51% / 54%, 54% / 51% |
 | New high / New low of the day | through the day's high (low) after it held for 20+ minutes (from 10:00) | 46% / 51% |
 
 Hit rate = how often SPY then moved +0.2% in the alert's direction before 0.2% the other
 way (a coin flip is 50%), on Alpaca SPY 1-minute bars (2025 used to design, 2026 untouched
-until one final test). About **5.6 alerts a day**, on every trading day; overall 51.1%. The "from open" and "new high/low of the day" alerts were added on 15 Dec 2026 so slow, steady moves are reported too.
+until one final test). About **5.9 alerts a day**, on every trading day; overall 51.3%. The "from open" and "new high/low of the day" alerts were added on 15 Dec 2026 so slow, steady moves are reported too.
 Each alert shows its own number. It describes a move as it happens; it does not predict it.
 
 - Code: `rt_signals.py` (triggers, shared by live and backtest), `realtime.py` (live),

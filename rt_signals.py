@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 DEFAULT = dict(or_min=15, buf=0.0005, last_min=380, vwap_min_start=30, vwap_hold=15,
-               vol_x=3.0, vol_body=0.0008, burst=0.003, cap=10, cooldown=10,
+               vol_x=3.0, vol_body=0.0008, burst=0.0025, cap=10, cooldown=10,
                exh_look=10, exh_fade=0.7, exh_gap=30,
                from_open=(0.005, 0.01), dayx_start=30, dayx_age=20, dayx_gap=30)
 
