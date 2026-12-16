@@ -29,6 +29,7 @@ DATA_URL = "https://data.alpaca.markets/v2/stocks/{sym}/bars"
 STATE_FILE = Path(os.environ.get("RT_STATE_FILE", ".bot_state/rt_state.json"))
 LOG_FILE = Path(os.environ.get("RT_LOG_FILE", ".bot_state/rt_alerts_log.csv"))
 RESULTS_FILE = Path(os.environ.get("RT_RESULTS_FILE", ".bot_state/rt_results_log.csv"))
+LEVELS_FILE = Path(os.environ.get("RT_LEVELS_FILE", ".bot_state/rt_levels_log.csv"))
 BACKTEST_SCORE = 51.3        # the same score over all alerts in the 2025-26 backtest (rt_research.py)
 CHECK_DELAY_SEC = 8          # check this long after each minute closes (bar is final by then)
 STALE_BARS = 3               # never post a trigger older than this many bars (missed checks)
@@ -306,6 +307,50 @@ def fail_text(kind: str, d: int, g, i: int, prev, p) -> str | None:
     return f"SPY closes back {'below' if d > 0 else 'above'} {lvl:.2f} ({what})."
 
 
+def update_levels(s: dict, g, prev, p: dict) -> None:
+    """For each of today's alerts, log its "fails if" level once, then log once when SPY crosses
+    it (the dashboard turns the alert's row red). Reads today's alerts from the alert log, so
+    alerts sent before a restart are covered too."""
+    try:
+        with LOG_FILE.open(newline="") as f:
+            rows = list(csv.DictReader(f))
+    except OSError:
+        return
+    s.setdefault("lv_set", []); s.setdefault("lv_failed", [])
+    idx = {(t + dt.timedelta(minutes=1)).isoformat(): n for n, t in enumerate(g.index)}
+    c, h, l = (g[k].to_numpy() for k in "chl")
+    changed = False
+    for r in rows:
+        i = idx.get(r.get("time_et", ""))
+        if i is None:
+            continue                                     # another day's alert
+        d = 1 if r.get("direction") == "bullish" else -1
+        f = fail_level(r["kind"], d, g, i, prev, p)
+        if f is None:
+            continue
+        lvl = float(f[0])
+        side = "below" if d > 0 else "above"
+        by = "trade" if r["kind"].startswith("Exhaustion") else "close"
+        k = f"{r['time_et']}|{r['kind']}|{r['direction']}"
+        base = {"time_et": r["time_et"], "kind": r["kind"], "direction": r["direction"],
+                "side": side, "level": f"{lvl:.2f}", "by": by}
+        if k not in s["lv_set"]:
+            log_alert({**base, "event": "set", "at_et": ""}, LEVELS_FILE)
+            s["lv_set"].append(k); changed = True
+        if k in s["lv_failed"]:
+            continue
+        for j in range(i + 1, len(g)):
+            x = c[j] if by == "close" else (l[j] if side == "below" else h[j])
+            if (x < lvl) if side == "below" else (x > lvl):
+                at = (g.index[j] + dt.timedelta(minutes=1)).isoformat()
+                log_alert({**base, "event": "failed", "at_et": at}, LEVELS_FILE)
+                s["lv_failed"].append(k); changed = True
+                print(f"[rt] setup failed: {r['kind']} {r['direction']} at {r['time_et']} ({side} {lvl:.2f} at {at})")
+                break
+    if changed:
+        save_state(s)
+
+
 def build_embed(kind: str, d: int, g, i: int, prev, p) -> dict:
     bull = d > 0
     t = g.index[i] + dt.timedelta(minutes=1)        # the bar's close time
@@ -398,6 +443,10 @@ def run_once(now: dt.datetime | None = None) -> int:
                    "discord_ok": ok})
         print(f"[rt] sent {kind} {'bullish' if d > 0 else 'bearish'} @ {price:.2f} (discord_ok={ok})")
         sent += 1
+    try:
+        update_levels(s, g, s["prev"], p)
+    except Exception as e:                                   # noqa: BLE001 - the page extra must never stop alerts
+        print(f"::warning::fail-level tracking skipped: {e}")
     update_results(s, g, final)
     if final and not s["summary_sent"] and s["done"]:
         s["summary_sent"] = True; save_state(s)
