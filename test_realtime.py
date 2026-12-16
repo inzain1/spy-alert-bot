@@ -34,6 +34,7 @@ def live(tmp_path, monkeypatch):
     monkeypatch.setattr(realtime, "STATE_FILE", tmp_path / "s.json")
     monkeypatch.setattr(realtime, "LOG_FILE", tmp_path / "l.csv")
     monkeypatch.setattr(realtime, "RESULTS_FILE", tmp_path / "r.csv")
+    monkeypatch.setattr(realtime, "LEVELS_FILE", tmp_path / "lv.csv")
     posted = []
     monkeypatch.setattr(realtime, "post", lambda p: posted.append(p) or True)
     monkeypatch.setattr(realtime, "fetch_prev_day", lambda day: {"h": 610.0, "l": 590.0})
@@ -202,3 +203,33 @@ def test_slow_slide_reports_from_open_and_new_low_of_the_day():
     assert "Down 0.5% from open" in kinds and "New low of the day" in kinds
     assert all(d < 0 for i, d, k in rt_signals.triggers(bars, None, rt_signals.DEFAULT) if k in
                ("Down 0.5% from open", "New low of the day"))
+
+
+def test_dashboard_gets_each_alerts_fail_level_and_when_it_broke(live, monkeypatch, tmp_path):
+    import csv
+    monkeypatch.setattr(realtime, "LEVELS_FILE", tmp_path / "lv.csv")
+    bars = day_bars(breakout_at=40)
+    bars.iloc[120:, bars.columns.get_loc("c")] = 599.0           # back below the opening range high
+    bars["l"] = np.minimum(bars["l"], bars["c"] - 0.02)
+    monkeypatch.setattr(realtime, "fetch_today", lambda day: bars)
+    for t in realtime.check_times(dt.date(2026, 11, 24))[:130]:
+        realtime.run_once(t)
+    rows = list(csv.DictReader((tmp_path / "lv.csv").open()))
+    orb = [r for r in rows if r["kind"] == "Opening range breakout"]
+    assert [r["event"] for r in orb] == ["set", "failed"]           # logged once each
+    assert orb[0]["side"] == "below" and float(orb[0]["level"]) == round(bars["h"].iloc[:15].max(), 2)
+    assert orb[1]["at_et"] == (bars.index[120] + dt.timedelta(minutes=1)).isoformat()
+
+
+def test_fail_levels_cover_alerts_sent_before_a_restart(live, monkeypatch, tmp_path):
+    import csv
+    monkeypatch.setattr(realtime, "LEVELS_FILE", tmp_path / "lv.csv")
+    bars = day_bars(breakout_at=40)
+    monkeypatch.setattr(realtime, "fetch_today", lambda day: bars)
+    for t in realtime.check_times(dt.date(2026, 11, 24))[:45]:
+        realtime.run_once(t)
+    (tmp_path / "lv.csv").unlink()
+    realtime.STATE_FILE.unlink()                                    # a new run with an empty state
+    realtime.run_once(realtime.check_times(dt.date(2026, 11, 24))[60])
+    kinds = [r["kind"] for r in csv.DictReader((tmp_path / "lv.csv").open())]
+    assert "Opening range breakout" in kinds

@@ -36,6 +36,9 @@
   .badge.bear { color: var(--bear); background: var(--bear-bg); }
   .price { text-align: right; font-variant-numeric: tabular-nums; }
   .res { text-align: center; font-size: 16px; }
+  .fl { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .row.failed { background: var(--bear-bg); }
+  .row.failed .fl { color: var(--bear); font-weight: 600; }
   .empty { padding: 18px 14px; color: var(--muted); }
   footer { margin-top: 26px; color: var(--muted); font-size: 12.5px; }
   @media (max-width: 640px) {
@@ -94,7 +97,8 @@
     <a href="https://github.com/inzain1/spy-alert-bot" style="color:var(--muted)">inzain1/spy-alert-bot</a>
     and refresh every 20 seconds (a new alert shows up here about a minute after Discord).
     ✅ = SPY then moved +0.2% in the alert's direction before 0.2% against (within 60 minutes),
-    ❌ = against it first, ➖ = neither, ⏳ = still open. The live score counts ➖ as half,
+    ❌ = against it first, ➖ = neither, ⏳ = still open. A red row means SPY has reached the
+    alert's "fails if" level, where the setup behind it is wrong. The live score counts ➖ as half,
     the same way as the backtest.
     Alerts describe moves as they happen; they do not predict them. Not financial advice.
   </footer>
@@ -105,6 +109,7 @@
 // GitHub Pages serves a new copy as soon as it has rebuilt (about a minute), with no rate limit.
 const LOG_URL = "alerts_log.csv";
 const RESULTS_URL = "results_log.csv";
+const LEVELS_URL = "levels_log.csv";
 const ICON = { win: "✅", loss: "❌", flat: "➖" };
 const TITLE = { win: "Went the right way (+0.2% first)", loss: "Went against it (-0.2% first)",
                 flat: "No clear move within 60 minutes", open: "Still open" };
@@ -129,7 +134,7 @@ function parseCsv(text) {
     return o;
   }).filter(o => !isNaN(o.when)).sort((a, b) => b.when - a.when);
 }
-function row(a, showDate, results) {
+function row(a, showDate, results, levels) {
   const bull = a.direction === "bullish";
   const d = document.createElement("div");
   d.className = "row";
@@ -144,10 +149,23 @@ function row(a, showDate, results) {
   cell.textContent = ICON[res] || "⏳";
   cell.title = TITLE[res] || TITLE.open;
   d.querySelector(".kind").textContent = a.kind;
+  const lv = levels[key(a)];
+  if (lv) {                       // where the setup is wrong; the row turns red once SPY gets there
+    const how = lv.by === "trade" ? "trades" : "closes";
+    const fl = document.createElement("div");
+    fl.className = "fl";
+    if (lv.failed) {
+      d.classList.add("failed");
+      fl.textContent = `Setup failed at ${nyTime(new Date(lv.failed))} ET (${how} ${lv.side} ${lv.level})`;
+    } else {
+      fl.textContent = `Fails if SPY ${how} ${lv.side} ${lv.level}`;
+    }
+    d.querySelector(".kind").appendChild(fl);
+  }
   return d;
 }
-function fill(el, items, showDate, emptyText, results) {
-  el.replaceChildren(...(items.length ? items.map(a => row(a, showDate, results)) : [
+function fill(el, items, showDate, emptyText, results, levels) {
+  el.replaceChildren(...(items.length ? items.map(a => row(a, showDate, results, levels)) : [
     Object.assign(document.createElement("div"), { className: "empty", textContent: emptyText })]));
 }
 async function load() {
@@ -161,6 +179,15 @@ async function load() {
     const r = await fetch(RESULTS_URL + "?t=" + Date.now(), { cache: "no-store" });
     if (r.ok) parseCsv(await r.text()).forEach(x => results[key(x)] = x.result);
   } catch (e) { /* no results yet */ }
+  const levels = {};
+  try {
+    const r = await fetch(LEVELS_URL + "?t=" + Date.now(), { cache: "no-store" });
+    if (r.ok) parseCsv(await r.text()).reverse().forEach(x => {
+      const k = key(x);
+      levels[k] = levels[k] || { side: x.side, level: x.level, by: x.by, failed: null };
+      if (x.event === "failed") levels[k].failed = x.at_et;
+    });
+  } catch (e) { /* no levels yet */ }
   const all = Object.values(results);
   if (all.length) {
     const w = all.filter(x => x === "win").length, l = all.filter(x => x === "loss").length,
@@ -176,8 +203,8 @@ async function load() {
   document.getElementById("n-bull").textContent = t.filter(a => a.direction === "bullish").length;
   document.getElementById("n-bear").textContent = t.filter(a => a.direction === "bearish").length;
   const none = "No alerts yet. Alerts appear here after the bot posts them to Discord.";
-  fill(document.getElementById("today"), t, false, alerts.length ? "No alerts yet today." : none, results);
-  fill(document.getElementById("earlier"), earlier, true, alerts.length ? "None." : none, results);
+  fill(document.getElementById("today"), t, false, alerts.length ? "No alerts yet today." : none, results, levels);
+  fill(document.getElementById("earlier"), earlier, true, alerts.length ? "None." : none, results, levels);
   document.getElementById("updated").textContent =
     "Checked " + new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) + " (your time)";
 }
