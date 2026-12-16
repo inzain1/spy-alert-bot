@@ -37,3 +37,7 @@ for i in range(5, len(g)):
 print("LAST 12 BARS (Tallinn):")
 for i in range(len(g)-12, len(g)):
     print(" ", t(i), round(g["o"].iat[i],2), round(g["h"].iat[i],2), round(g["l"].iat[i],2), round(g["c"].iat[i],2), int(g["v"].iat[i]), "5m", f"{(g['c'].iat[i]/g['c'].iat[i-5]-1)*100:+.2f}%")
+tp = (g["h"] + g["l"] + g["c"]) / 3
+vw = (tp * g["v"]).cumsum() / g["v"].cumsum()
+print("VWAP (IEX volume) last 12:")
+for i in range(len(g)-12, len(g)): print(" ", t(i), round(vw.iat[i],2), "close", round(g["c"].iat[i],2))
