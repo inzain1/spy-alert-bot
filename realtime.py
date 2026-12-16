@@ -29,29 +29,29 @@ DATA_URL = "https://data.alpaca.markets/v2/stocks/{sym}/bars"
 STATE_FILE = Path(os.environ.get("RT_STATE_FILE", ".bot_state/rt_state.json"))
 LOG_FILE = Path(os.environ.get("RT_LOG_FILE", ".bot_state/rt_alerts_log.csv"))
 RESULTS_FILE = Path(os.environ.get("RT_RESULTS_FILE", ".bot_state/rt_results_log.csv"))
-BACKTEST_SCORE = 51.1        # the same score over all alerts in the 2025-26 backtest (rt_research.py)
+BACKTEST_SCORE = 51.3        # the same score over all alerts in the 2025-26 backtest (rt_research.py)
 CHECK_DELAY_SEC = 8          # check this long after each minute closes (bar is final by then)
 STALE_BARS = 3               # never post a trigger older than this many bars (missed checks)
 
 # 2025-26 backtest on Alpaca SPY 1-minute bars (rt_research.py): alerts per trigger, and how
 # often price then moved +0.2% in the alert's direction before -0.2% (a coin flip is 50%).
 HISTORY = {
-    "Opening range breakout": (206, 56),
-    "Opening range breakdown": (191, 50),
-    "Broke above yesterday's high": (172, 46),
-    "Broke below yesterday's low": (132, 56),
-    "Reclaimed VWAP": (38, 43),
-    "Lost VWAP": (43, 43),
-    "Volume surge": (289, 53),
-    "Fast move": (376, 53),
-    "Exhaustion at the high": (231, 52),
-    "Exhaustion at the low": (107, 54),
-    "Up 0.5% from open": (91, 51),
-    "Down 0.5% from open": (101, 54),
-    "Up 1% from open": (25, 54),
-    "Down 1% from open": (38, 51),
-    "New high of the day": (376, 46),
-    "New low of the day": (271, 51),
+    "Opening range breakout": (187, 54),
+    "Opening range breakdown": (179, 49),
+    "Broke above yesterday's high": (168, 47),
+    "Broke below yesterday's low": (126, 56),
+    "Reclaimed VWAP": (31, 47),
+    "Lost VWAP": (40, 46),
+    "Volume surge": (261, 55),
+    "Fast move": (670, 53),
+    "Exhaustion at the high": (225, 52),
+    "Exhaustion at the low": (105, 53),
+    "Up 0.5% from open": (87, 52),
+    "Down 0.5% from open": (95, 54),
+    "Up 1% from open": (23, 52),
+    "Down 1% from open": (33, 50),
+    "New high of the day": (360, 46),
+    "New low of the day": (251, 49),
 }
 
 
