@@ -15,3 +15,4 @@ time_et,kind,direction,side,level,by,event,at_et
 2026-12-17T09:43:00-05:00,Up 0.5% from open,bullish,below,708.41,close,failed,2026-12-17T09:45:00-05:00
 2026-12-17T10:02:00-05:00,Volume surge,bullish,below,710.17,close,set,
 2026-12-17T10:21:00-05:00,Exhaustion at the high,bearish,above,712.84,trade,set,
+2026-12-17T10:21:00-05:00,Exhaustion at the high,bearish,above,712.84,trade,failed,2026-12-17T10:51:00-05:00
