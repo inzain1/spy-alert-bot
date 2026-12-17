@@ -22,3 +22,4 @@ time_et,kind,direction,side,level,by,event,at_et
 2026-12-17T11:51:00-05:00,Exhaustion at the high,bearish,above,715.91,trade,failed,2026-12-17T11:52:00-05:00
 2026-12-17T12:48:00-05:00,New high of the day,bullish,below,716.52,close,set,
 2026-12-17T12:48:00-05:00,New high of the day,bullish,below,716.52,close,failed,2026-12-17T12:59:00-05:00
+2026-12-17T13:15:00-05:00,Exhaustion at the high,bearish,above,717.32,trade,set,
