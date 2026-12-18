@@ -148,13 +148,13 @@ def test_each_alert_says_where_the_setup_fails():
     orh = bars["h"].iloc[:15].max()
     e = realtime.build_embed("Opening range breakout", 1, bars, 40, prev, rt_signals.DEFAULT)
     f = {x["name"]: x["value"] for x in e["fields"]}
-    assert f["Setup fails if"] == f"SPY closes back below {orh:.2f} (the opening range high)."
+    assert f["Setup fails if"] == f"SPY closes below {orh * 0.999:.2f} (0.1% past the opening range high, {orh:.2f})."
     e = realtime.build_embed("Broke below yesterday's low", -1, bars, 40, prev, rt_signals.DEFAULT)
     assert {x["name"]: x["value"] for x in e["fields"]}["Setup fails if"] == \
-        "SPY closes back above 590.00 (yesterday's low)."
+        "SPY closes above 590.59 (0.1% past yesterday's low, 590.00)."
     e = realtime.build_embed("Exhaustion at the high", -1, bars, 40, prev, rt_signals.DEFAULT)
     hi = bars["h"].iloc[:41].max()
-    assert {x["name"]: x["value"] for x in e["fields"]}["Setup fails if"] == f"SPY trades above {hi:.2f} (today's high)."
+    assert {x["name"]: x["value"] for x in e["fields"]}["Setup fails if"] == f"SPY closes above {hi * 1.001:.2f} (0.1% past today's high, {hi:.2f})."
     for kind in realtime.HISTORY:                       # every trigger has a level
         d = -1 if any(w in kind for w in ("down", "below", "Lost", "high")) and "above" not in kind else 1
         e = realtime.build_embed(kind, d, bars, 40, prev, rt_signals.DEFAULT)
@@ -217,7 +217,7 @@ def test_dashboard_gets_each_alerts_fail_level_and_when_it_broke(live, monkeypat
     rows = list(csv.DictReader((tmp_path / "lv.csv").open()))
     orb = [r for r in rows if r["kind"] == "Opening range breakout"]
     assert [r["event"] for r in orb] == ["set", "failed"]           # logged once each
-    assert orb[0]["side"] == "below" and float(orb[0]["level"]) == round(bars["h"].iloc[:15].max(), 2)
+    assert orb[0]["side"] == "below" and float(orb[0]["level"]) == round(bars["h"].iloc[:15].max() * (1 - realtime.FAIL_BUF), 2)
     assert orb[1]["at_et"] == (bars.index[120] + dt.timedelta(minutes=1)).isoformat()
 
 
