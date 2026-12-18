@@ -40,7 +40,7 @@ env:
   RT_STATE_FILE: .bot_state/rt_state.json
   RT_LOG_FILE: .bot_state/rt_alerts_log.csv
   RT_RESULTS_FILE: .bot_state/rt_results_log.csv
-  RT_LEVELS_FILE: .bot_state/rt_levels_log.csv
+  RT_LEVELS_FILE: .bot_state/rt_fail_log.csv
   LOG_FILE: .bot_state/rt_alerts_log.csv
   RUN_MINUTES: "340"
 
@@ -128,7 +128,7 @@ jobs:
             [ -s "$RT_LOG_FILE" ] || return 0
             merge_rows "$RT_LOG_FILE" alerts_log.csv
             merge_rows "$RT_RESULTS_FILE" results_log.csv          # live score: win / loss / flat per alert
-            merge_rows "$RT_LEVELS_FILE" levels_log.csv            # each alert's "fails if" level, and when it broke
+            merge_rows "$RT_LEVELS_FILE" fail_log.csv              # each alert's "fails if" close, and when it broke
             git diff --cached --quiet && return 0
             git commit -q -m "Update alert log"      # no CI-skip marker: the GitHub Pages site must rebuild
             for attempt in 1 2 3; do
@@ -215,12 +215,12 @@ jobs:
           fi
           lv="${RT_LEVELS_FILE:-}"
           if [ -n "$lv" ] && [ -s "$lv" ]; then
-            [ -f levels_log.csv ] || head -n 1 "$lv" > levels_log.csv
+            [ -f fail_log.csv ] || head -n 1 "$lv" > fail_log.csv
             tail -n +2 "$lv" | while IFS= read -r line; do
-              grep -qxF -- "$line" levels_log.csv || printf '%s\n' "$line" >> levels_log.csv
+              grep -qxF -- "$line" fail_log.csv || printf '%s\n' "$line" >> fail_log.csv
             done
-            cp levels_log.csv docs/levels_log.csv
-            git add -f levels_log.csv docs/levels_log.csv
+            cp fail_log.csv docs/fail_log.csv
+            git add -f fail_log.csv docs/fail_log.csv
           fi
           if git diff --cached --quiet; then
             echo "No new alerts to commit."
