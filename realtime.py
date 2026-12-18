@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import market
 import market_calendar
 
 ET = ZoneInfo("America/New_York")
@@ -360,7 +361,7 @@ def update_levels(s: dict, g, prev, p: dict) -> None:
         save_state(s)
 
 
-def build_embed(kind: str, d: int, g, i: int, prev, p) -> dict:
+def build_embed(kind: str, d: int, g, i: int, prev, p, market_line: str | None = None) -> dict:
     bull = d > 0
     t = g.index[i] + dt.timedelta(minutes=1)        # the bar's close time
     price = float(g["c"].iat[i])
@@ -375,6 +376,7 @@ def build_embed(kind: str, d: int, g, i: int, prev, p) -> dict:
               if fail_text(kind, d, g, i, prev, p) else []),
             {"name": "Time (ET)", "value": t.strftime("%H:%M"), "inline": True},
             {"name": "From today's open", "value": f"{day_ch:+.2f}%", "inline": True},
+            *([{"name": "Market", "value": market_line, "inline": False}] if market_line else []),
             {"name": "Track record (2025-26 backtest)",
              "value": f"After this trigger, SPY moved 0.2% {'up' if bull else 'down'} before it moved 0.2% the other way "
                       f"**{rate}%** of the time ({n} alerts). A coin flip is 50%.", "inline": False},
@@ -392,6 +394,40 @@ def post(payload: dict) -> bool:
         return False
     r = requests.post(url, json=payload, timeout=10)
     return 200 <= r.status_code < 300
+
+
+# ----------------------------------------------------------------------------- market picture
+MARKET_EVERY = int(os.environ.get("RT_MARKET_EVERY", "30"))    # minutes between silent market updates
+MARKET_FROM, MARKET_TO = dt.time(10, 0), dt.time(15, 30)
+
+
+def market_changes() -> dict:
+    """{symbol: (price, % change)} for SPY, the biggest SPY stocks and the sector ETFs; {} on any error."""
+    try:
+        return market.changes(market.fetch_snapshots())
+    except Exception as e:                                   # noqa: BLE001 - the market picture is an extra
+        print(f"::warning::market snapshot unavailable: {e}")
+        return {}
+
+
+def market_update(s: dict, now: dt.datetime, final: bool) -> None:
+    """Post the silent market update once per slot (10:00, 10:30, ... 15:30 ET)."""
+    if final or not (MARKET_FROM <= now.time() <= dt.time(MARKET_TO.hour, MARKET_TO.minute, 59)):
+        return
+    if now.minute % MARKET_EVERY >= 5:                       # only within 5 minutes of the slot
+        return
+    slot = f"{now.hour:02d}:{now.minute - now.minute % MARKET_EVERY:02d}"
+    s.setdefault("mkt_sent", [])
+    if slot in s["mkt_sent"]:
+        return
+    s["mkt_sent"].append(slot); save_state(s)               # recorded first: never sent twice
+    ch = market_changes()
+    payload = market.update_payload(ch, slot, s.get("mkt_last"))
+    if payload is None:
+        return
+    post(payload)
+    s["mkt_last"] = {k: v[1] for k, v in ch.items()}; save_state(s)
+    print(f"[rt] market update {slot}")
 
 
 # ----------------------------------------------------------------------------- one check
@@ -434,6 +470,7 @@ def run_once(now: dt.datetime | None = None) -> int:
     p = rt_signals.DEFAULT
     last = len(g) - 1
     sent = 0
+    mline = False                                            # fetched once, only when an alert goes out
     for i, d, kind in rt_signals.combine(rt_signals.triggers(g, s["prev"], p), p):
         key = f"{i}|{d}|{kind}"
         if key in s["sent"]:
@@ -442,7 +479,9 @@ def run_once(now: dt.datetime | None = None) -> int:
         if last - i > STALE_BARS:
             print(f"[rt] skipped stale {kind} at bar {i} (now bar {last})")
             continue
-        ok = post({"embeds": [build_embed(kind, d, g, i, s["prev"], p)]})
+        if mline is False:
+            mline = market.market_line(market_changes())
+        ok = post({"embeds": [build_embed(kind, d, g, i, s["prev"], p, mline)]})
         price = float(g["c"].iat[i])
         time_et = (g.index[i] + dt.timedelta(minutes=1)).isoformat()
         s["open"].append({"i": i, "d": d, "kind": kind, "time_et": time_et,
@@ -457,6 +496,10 @@ def run_once(now: dt.datetime | None = None) -> int:
     except Exception as e:                                   # noqa: BLE001 - the page extra must never stop alerts
         print(f"::warning::fail-level tracking skipped: {e}")
     update_results(s, g, final)
+    try:
+        market_update(s, now, final)
+    except Exception as e:                                   # noqa: BLE001 - never stops alerts
+        print(f"::warning::market update skipped: {e}")
     if final and not s["summary_sent"] and s["done"]:
         s["summary_sent"] = True; save_state(s)
         post(summary_message(s))
