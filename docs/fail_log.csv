@@ -1,0 +1,35 @@
+time_et,kind,direction,side,level,by,event,at_et
+2026-12-15T12:16:00-05:00,New low of the day,bearish,above,694.00,close,set,
+2026-12-15T12:16:00-05:00,New low of the day,bearish,above,694.00,close,failed,2026-12-15T13:05:00-05:00
+2026-12-15T13:08:00-05:00,Fast move,bullish,below,694.50,close,set,
+2026-12-15T13:08:00-05:00,Fast move,bullish,below,694.50,close,failed,2026-12-15T13:12:00-05:00
+2026-12-15T13:42:00-05:00,New low of the day,bearish,above,692.65,close,set,
+2026-12-15T13:42:00-05:00,New low of the day,bearish,above,692.65,close,failed,2026-12-15T14:11:00-05:00
+2026-12-15T15:51:00-05:00,New low of the day,bearish,above,691.88,close,set,
+2026-12-16T09:49:00-05:00,Opening range breakdown,bearish,above,691.53,close,set,
+2026-12-16T09:49:00-05:00,Opening range breakdown,bearish,above,691.53,close,failed,2026-12-16T10:11:00-05:00
+2026-12-16T10:10:00-05:00,Fast move,bullish,below,690.06,close,set,
+2026-12-16T10:10:00-05:00,Fast move,bullish,below,690.06,close,failed,2026-12-16T10:37:00-05:00
+2026-12-16T10:25:00-05:00,Exhaustion at the high,bearish,above,693.32,close,set,
+2026-12-16T10:25:00-05:00,Exhaustion at the high,bearish,above,693.32,close,failed,2026-12-16T12:05:00-05:00
+2026-12-16T11:11:00-05:00,Broke below yesterday's low,bearish,above,689.14,close,set,
+2026-12-16T11:11:00-05:00,Broke below yesterday's low,bearish,above,689.14,close,failed,2026-12-16T11:15:00-05:00
+2026-12-16T11:47:00-05:00,Fast move,bullish,below,690.76,close,set,
+2026-12-16T12:45:00-05:00,New high of the day,bullish,below,692.79,close,set,
+2026-12-16T12:45:00-05:00,New high of the day,bullish,below,692.79,close,failed,2026-12-16T13:03:00-05:00
+2026-12-16T13:46:00-05:00,Volume surge,bullish,below,693.64,close,set,
+2026-12-17T09:43:00-05:00,Up 0.5% from open,bullish,below,707.71,close,set,
+2026-12-17T10:02:00-05:00,Volume surge,bullish,below,709.46,close,set,
+2026-12-17T10:21:00-05:00,Exhaustion at the high,bearish,above,713.55,close,set,
+2026-12-17T10:21:00-05:00,Exhaustion at the high,bearish,above,713.55,close,failed,2026-12-17T11:13:00-05:00
+2026-12-17T10:53:00-05:00,Exhaustion at the high,bearish,above,713.59,close,set,
+2026-12-17T10:53:00-05:00,Exhaustion at the high,bearish,above,713.59,close,failed,2026-12-17T11:13:00-05:00
+2026-12-17T11:51:00-05:00,Exhaustion at the high,bearish,above,716.63,close,set,
+2026-12-17T11:51:00-05:00,Exhaustion at the high,bearish,above,716.63,close,failed,2026-12-17T12:49:00-05:00
+2026-12-17T12:48:00-05:00,New high of the day,bullish,below,715.80,close,set,
+2026-12-17T13:15:00-05:00,Exhaustion at the high,bearish,above,718.04,close,set,
+2026-12-17T13:15:00-05:00,Exhaustion at the high,bearish,above,718.04,close,failed,2026-12-17T14:59:00-05:00
+2026-12-17T14:01:00-05:00,Volume surge,bearish,above,717.74,close,set,
+2026-12-17T14:01:00-05:00,Volume surge,bearish,above,717.74,close,failed,2026-12-17T14:55:00-05:00
+2026-12-17T14:59:00-05:00,New high of the day,bullish,below,717.13,close,set,
+2026-12-17T14:59:00-05:00,New high of the day,bullish,below,717.13,close,failed,2026-12-17T15:47:00-05:00
