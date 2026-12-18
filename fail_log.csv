@@ -33,3 +33,5 @@ time_et,kind,direction,side,level,by,event,at_et
 2026-12-17T14:01:00-05:00,Volume surge,bearish,above,717.74,close,failed,2026-12-17T14:55:00-05:00
 2026-12-17T14:59:00-05:00,New high of the day,bullish,below,717.13,close,set,
 2026-12-17T14:59:00-05:00,New high of the day,bullish,below,717.13,close,failed,2026-12-17T15:47:00-05:00
+2026-12-18T09:48:00-05:00,Opening range breakout,bullish,below,717.33,close,set,
+2026-12-18T10:20:00-05:00,Broke above yesterday's high,bullish,below,718.52,close,set,
