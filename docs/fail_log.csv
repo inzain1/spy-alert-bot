@@ -41,3 +41,4 @@ time_et,kind,direction,side,level,by,event,at_et
 2026-12-18T12:41:00-05:00,Volume surge,bearish,above,727.80,close,set,
 2026-12-21T09:40:00-05:00,Fast move,bearish,above,732.08,close,set,
 2026-12-21T09:57:00-05:00,Opening range breakdown,bearish,above,730.61,close,set,
+2026-12-21T10:11:00-05:00,Broke above yesterday's high,bullish,below,727.72,close,set,
