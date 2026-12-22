@@ -58,3 +58,4 @@ time_et,kind,direction,side,level,by,event,at_et
 2026-12-22T12:20:00-05:00,Down 0.5% from open,bearish,above,725.94,close,set,
 2026-12-22T11:35:00-05:00,Exhaustion at the low,bullish,below,725.01,close,failed,2026-12-22T12:22:00-05:00
 2026-12-22T12:23:00-05:00,Exhaustion at the low,bullish,below,724.27,close,set,
+2026-12-22T12:20:00-05:00,Down 0.5% from open,bearish,above,725.94,close,failed,2026-12-22T12:46:00-05:00
