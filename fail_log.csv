@@ -61,3 +61,4 @@ time_et,kind,direction,side,level,by,event,at_et
 2026-12-22T12:20:00-05:00,Down 0.5% from open,bearish,above,725.94,close,failed,2026-12-22T12:46:00-05:00
 2026-12-22T12:04:00-05:00,New low of the day,bearish,above,726.47,close,failed,2026-12-22T13:19:00-05:00
 2026-12-23T09:41:00-05:00,Broke above yesterday's high,bullish,below,728.33,close,set,
+2026-12-23T10:20:00-05:00,Volume surge,bearish,above,729.94,close,set,
