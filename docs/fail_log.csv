@@ -75,3 +75,4 @@ time_et,kind,direction,side,level,by,event,at_et
 2026-12-24T11:14:00-05:00,New high of the day,bullish,below,739.40,close,set,
 2026-12-24T11:32:00-05:00,Up 0.5% from open,bullish,below,739.61,close,set,
 2026-12-24T11:36:00-05:00,Exhaustion at the high,bearish,above,741.16,close,set,
+2026-12-24T11:32:00-05:00,Up 0.5% from open,bullish,below,739.61,close,failed,2026-12-24T11:39:00-05:00
