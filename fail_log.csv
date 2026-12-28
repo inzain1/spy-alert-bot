@@ -82,3 +82,4 @@ time_et,kind,direction,side,level,by,event,at_et
 2026-12-28T09:37:00-05:00,Broke below yesterday's low,bearish,above,737.01,close,failed,2026-12-28T10:12:00-05:00
 2026-12-28T10:16:00-05:00,Opening range breakout,bullish,below,736.56,close,set,
 2026-12-28T10:18:00-05:00,Exhaustion at the high,bearish,above,738.41,close,set,
+2026-12-28T10:16:00-05:00,Opening range breakout,bullish,below,736.56,close,failed,2026-12-28T10:45:00-05:00
