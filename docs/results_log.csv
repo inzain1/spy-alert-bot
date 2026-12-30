@@ -59,3 +59,5 @@ time_et,kind,direction,result
 2026-12-29T10:12:00-05:00,Opening range breakdown,bearish,flat
 2026-12-29T13:27:00-05:00,New low of the day,bearish,flat
 2026-12-30T10:10:00-05:00,Exhaustion at the low,bullish,loss
+2026-12-30T10:03:00-05:00,New low of the day,bearish,win
+2026-12-30T10:29:00-05:00,Opening range breakdown,bearish,win
