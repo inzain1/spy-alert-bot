@@ -96,3 +96,4 @@ time_et,kind,direction,side,level,by,event,at_et
 2026-12-29T13:27:00-05:00,New low of the day,bearish,above,736.24,close,failed,2026-12-29T15:20:00-05:00
 2026-12-30T10:03:00-05:00,New low of the day,bearish,above,736.56,close,set,
 2026-12-30T10:10:00-05:00,Exhaustion at the low,bullish,below,734.92,close,set,
+2026-12-30T10:29:00-05:00,Opening range breakdown,bearish,above,736.56,close,set,
